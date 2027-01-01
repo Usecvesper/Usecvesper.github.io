@@ -28,6 +28,7 @@ for(const [selector,key] of [['#lore-title','loreTitle'],['#lore-intro','loreInt
 text('#stat-members',(data.members||[]).length);text('#stat-albums',(data.gallery||[]).length);text('#stat-photos',(data.gallery||[]).reduce((sum,g)=>sum+(g.photoCount||0),0));
 function memberImage(img,path){if(isEnglish&&(!path||path==='assets/member-placeholder.svg'))path='assets/member-placeholder.en.svg';img.src=safeURL(path||'assets/member-placeholder.svg');img.addEventListener('error',()=>{img.src=isEnglish?'assets/member-placeholder.en.svg':'assets/member-placeholder.svg';},{once:true});}
 const toggle=$('#menu-toggle'),nav=$('#navigation');
+if(nav&&!nav.querySelector('[data-members-area]')){const portal=node('a','',t('Área de membros','Members area'));portal.href='members-area.html'+(isEnglish?'?lang=en':'');portal.setAttribute('data-members-area','');nav.append(portal);}
 function closeMenu(){nav.classList.remove('open');toggle.setAttribute('aria-expanded','false');}
 toggle.addEventListener('click',()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));});
 nav.addEventListener('click',e=>{if(e.target.closest('a'))closeMenu();});
@@ -40,7 +41,7 @@ if($('#members'))(data.members||[]).forEach((m,i)=>{const b=node('button','membe
 if($('#faq'))(data.faq||[]).forEach(f=>{const d=node('details'),s=node('summary','',f.question);d.append(s,node('p','',f.answer));$('#faq').append(d);});
 // Keep draft previews when moving between the site's pages.
 function pageURL(path){const u=new URL(path,location.href);if(isEnglish&&!u.pathname.endsWith('.en.html'))u.pathname=u.pathname.replace(/\.html$/,'.en.html');if(params.has('preview'))u.searchParams.set('preview','1');return u.href;}
-if(params.has('preview'))document.querySelectorAll('a[href]').forEach(a=>{if(a===languageSwitch)return;const path=a.getAttribute('href');if(path&&!path.includes(':')&&path.includes('.html'))a.href=pageURL(path);});
+if(params.has('preview'))document.querySelectorAll('a[href]').forEach(a=>{if(a===languageSwitch||a.hasAttribute('data-members-area'))return;const path=a.getAttribute('href');if(path&&!path.includes(':')&&path.includes('.html'))a.href=pageURL(path);});
 let selectedYear='Todos',visible=6,currentPhoto=0,albumImages=[];
 const yearOf=p=>(p.caption.match(/(?:19|20)\d{2}/)||['Outros'])[0];
 if($('#filters')){
