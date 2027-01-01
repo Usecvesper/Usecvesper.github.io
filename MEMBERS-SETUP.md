@@ -17,3 +17,5 @@ No Cloud Functions, storage, SMS, billing account or paid features are required.
 Os dados pessoais ficam em `memberDetails/{uid}` (nome real, nome e número da APD e NIF). Apenas o próprio membro aprovado pode editar os seus dados; o próprio membro e administradores aprovados podem consultar o registo. O NIF é opcional e, quando preenchido, deve ter nove dígitos. Os dados não são publicados na lista de presenças nem enviados automaticamente a formulários externos.
 
 O campo `signupUrl` dos eventos é opcional e apresenta uma ligação para a inscrição oficial, separada do registo de presença da equipa.
+
+A data de nascimento é opcional, guardada exclusivamente nos dados privados. Nos eventos com ligação oficial, a resposta `going-registered` (Vou e já me inscrevi) confirma a inscrição pelo próprio membro e conta no total de pessoas que vão; não envia uma inscrição ao organizador.

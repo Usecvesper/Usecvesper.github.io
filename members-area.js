@@ -52,7 +52,10 @@ async function route(user){
   renderDashboard().catch(e=>{if(ticket===epoch)msg(errorMessage(e),true)});
  },e=>{if(ticket===epoch){view.replaceChildren(empty(t('Não foi possível verificar o acesso.','Could not verify access.')));msg(errorMessage(e),true)}});
 }
-const responses={'going':t('Vou','Going'),'maybe':t('Talvez','Maybe'),'not-going':t('Não vou','Not going')};
+const responses={'going':t('Vou','Going'),'going-registered':t('Vou e já me inscrevi','Going and already registered'),'maybe':t('Talvez','Maybe'),'not-going':t('Não vou','Not going')};
+function localDateKey(date=new Date()){return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,10);}
+function validBirthday(value){if(value==='')return true;if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<'1900-01-01'||value>localDateKey())return false;const d=new Date(value+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value;}
+function displayBirthday(value){return validBirthday(value||'')&&value?new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'';}
 const toLocalInput=date=>{const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);return d.toISOString().slice(0,16)};
 let dashboardRun=0;
 async function renderDashboard(){
@@ -76,10 +79,10 @@ function eventCard(event,roster,snap,user,admin){
  const card=el('article',null,'event-card'),date=event.start.toDate(),dateBox=el('div',null,'date-box');
  dateBox.append(el('strong',new Intl.DateTimeFormat('pt-PT',{day:'numeric',timeZone:'Europe/Lisbon'}).format(date)),el('span',new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'Europe/Lisbon'}).format(date).toUpperCase()));card.append(dateBox);
  const info=el('div'),heading=el('div',null,'event-heading');heading.append(el('h3',event.title));if(event.status==='cancelled')heading.append(el('span',t('Cancelado','Cancelled'),'status cancelled'));info.append(heading,el('p',formatDate(date)+' · '+event.venue+(event.cost?' · '+event.cost:''),'meta'));if(event.description)info.append(el('p',event.description));
- const signup=safeExternalURL(event.signupUrl);if(signup&&event.status==='active'&&event.start.toMillis()>=Date.now()){const link=el('a',t('Inscrição oficial ↗','Official registration ↗'),'button signup-link');link.href=signup;link.target='_blank';link.rel='noopener noreferrer';info.append(link,el('p',t('A inscrição externa é independente da resposta de presença.','External registration is separate from your team RSVP.'),'muted'));}
- const people=new Map(snap.docs.map(d=>[d.id,d.data().status]));const totals=Object.keys(responses).map(key=>roster.filter(m=>people.get(m.id)===key).length);info.append(el('p',totals[0]+' '+responses.going+' · '+totals[1]+' '+responses.maybe+' · '+totals[2]+' '+responses['not-going'],'status'));
+ const signup=safeExternalURL(event.signupUrl);if(signup&&event.status==='active'&&event.start.toMillis()>=Date.now()){const link=el('a',t('Inscrição oficial ↗','Official registration ↗'),'button signup-link');link.href=signup;link.target='_blank';link.rel='noopener noreferrer';info.append(link,el('p',t('Inscreve-te no site oficial e confirma aqui quando estiver feito.','Register on the official site, then confirm here once registered.'),'muted'));}
+ const people=new Map(snap.docs.map(d=>[d.id,d.data().status]));const count=key=>roster.filter(m=>people.get(m.id)===key).length,registered=count('going-registered'),going=count('going')+registered;info.append(el('p',going+' '+responses.going+((signup||registered)?' ('+registered+' '+t('já inscritos','already registered')+')':'')+' · '+count('maybe')+' '+responses.maybe+' · '+count('not-going')+' '+responses['not-going'],'status'));
  const open=event.status==='active'&&event.deadline.toMillis()>=Date.now()&&event.start.toMillis()>=Date.now();info.append(el('p',(event.deadline.toMillis()===event.start.toMillis()?t('Inscrições até ao início do evento','RSVPs open until the event starts'):t('Prazo: ','Deadline: ')+formatDate(event.deadline.toDate()))+(open?'':t(' · Encerrado',' · Closed')),'meta'));
- const controls=el('div',null,'response-row');for(const [key,label] of Object.entries(responses)){const b=button(label,async()=>{await setDoc(doc(db,'events',event.id,'attendance',user.uid),{status:key});await renderDashboard();msg(t('Presença atualizada.','Attendance updated.'));},'response');b.disabled=!open;b.setAttribute('aria-pressed',String(people.get(user.uid)===key));controls.append(b);}info.append(controls);
+ const controls=el('div',null,'response-row');for(const [key,label] of Object.entries(responses)){if(key==='going-registered'&&!signup&&people.get(user.uid)!==key)continue;const b=button(label,async()=>{await setDoc(doc(db,'events',event.id,'attendance',user.uid),{status:key});await renderDashboard();msg(t('Presença atualizada.','Attendance updated.'));},'response');b.disabled=!open||(key==='going-registered'&&!signup);b.setAttribute('aria-pressed',String(people.get(user.uid)===key));controls.append(b);}info.append(controls);
  const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')));const names=el('div',null,'attendance');roster.forEach(m=>{const row=el('div');row.append(el('strong',m.callsign),el('div',responses[people.get(m.id)]||t('Sem resposta','No response'),'muted'));names.append(row)});details.append(names);info.append(details);card.append(info);return card;
 }
 function safeExternalURL(value){if(typeof value!=='string'||!value.trim())return '';try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password&&u.href.length<=2048?u.href:'';}catch{return '';}}
@@ -90,9 +93,11 @@ async function memberProfile(user){
  const apd=field('apdName','text',t('Nome da APD','APD name'),d.apdName||'',false,120);
  const number=field('apdNumber','text',t('Número da APD','APD number'),d.apdNumber||'',false,60);
  const nif=field('nif','text','NIF',d.nif||'',false,9);nif.lastChild.inputMode='numeric';nif.lastChild.pattern='[0-9]{9}';nif.lastChild.autocomplete='off';
- form.append(real,apd,number,nif);
+ const birthday=field('birthday','date',t('Data de nascimento','Date of birth'),d.birthday||'',false);birthday.lastChild.min='1900-01-01';birthday.lastChild.max=localDateKey();birthday.lastChild.autocomplete='bday';
+ form.append(real,birthday,apd,number,nif);
  submit(form,t('Guardar dados','Save details'),async data=>{
-  const record={realName:String(data.get('realName')||'').trim(),apdName:String(data.get('apdName')||'').trim(),apdNumber:String(data.get('apdNumber')||'').trim(),nif:String(data.get('nif')||'').trim()};
+  const record={realName:String(data.get('realName')||'').trim(),apdName:String(data.get('apdName')||'').trim(),apdNumber:String(data.get('apdNumber')||'').trim(),nif:String(data.get('nif')||'').trim(),birthday:String(data.get('birthday')||'').trim()};
+  if(!validBirthday(record.birthday)){msg(t('Indica uma data de nascimento válida.','Enter a valid date of birth.'),true);return;}
   if(record.realName.length<2||(record.nif&&!/^[0-9]{9}$/.test(record.nif))){msg(t('Indica um nome completo e, se preenchido, um NIF de 9 algarismos.','Enter a full name and, if supplied, a nine-digit NIF.'),true);return;}
   await setDoc(privateRef(user.uid),record);msg(t('Dados guardados.','Details saved.'));
  });
@@ -102,7 +107,7 @@ async function memberPrivateDetails(member,row){
  const existing=row.querySelector('.member-private');if(existing){existing.remove();return;}
  const snap=await getDoc(privateRef(member.id));const info=el('div',null,'member-private');
  if(!snap.exists()){info.append(el('p',t('O membro ainda não preencheu os dados.','This member has not entered their details.'),'muted'));}
- else{const d=snap.data();for(const [label,value]of[[t('Nome completo','Full name'),d.realName],[t('Nome da APD','APD name'),d.apdName],[t('Número da APD','APD number'),d.apdNumber],['NIF',d.nif]]){const item=el('div');item.append(el('span',label,'muted'),el('strong',value||'—'));info.append(item);}}
+ else{const d=snap.data();for(const [label,value]of[[t('Nome completo','Full name'),d.realName],[t('Data de nascimento','Date of birth'),displayBirthday(d.birthday)],[t('Nome da APD','APD name'),d.apdName],[t('Número da APD','APD number'),d.apdNumber],['NIF',d.nif]]){const item=el('div');item.append(el('span',label,'muted'),el('strong',value||'—'));info.append(item);}}
  if(row.isConnected&&profile?.status==='approved'&&profile?.role==='admin')row.append(info);
 }
 function eventForm(event){
