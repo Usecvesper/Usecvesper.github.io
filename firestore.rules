@@ -6,7 +6,7 @@ service cloud.firestore {
     }
     function self(uid) { return verified() && request.auth.uid == uid; }
     function myProfile() { return get(/databases/$(database)/documents/members/$(request.auth.uid)); }
-    function approved() { return verified() && myProfile().data.status == 'approved'; }
+    function approved() { return verified() && exists(/databases/$(database)/documents/members/$(request.auth.uid)) && myProfile().data.status == 'approved'; }
     function admin() { return approved() && myProfile().data.role == 'admin'; }
     function validEvent() {
       let d = request.resource.data;
