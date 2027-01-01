@@ -80,7 +80,7 @@ async function renderDashboard(){
  const tabs=el('div',null,'tabs');for(const [key,label] of [['upcoming',t('Próximos eventos','Upcoming events')],['past',t('Histórico / cancelados','History / cancelled')],['stats',t('Estatísticas','Statistics')],['birthdays',t('Aniversários','Birthdays')],['profile',t('Os meus dados','My details')],...(december&&(admin||recap?.published)?[['recap',t('Resumo anual','Annual recap')]]:[]),...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));tabs.append(b);}wrap.append(tabs);
  if(tab==='admin'&&admin){wrap.append(await adminPanel(events));}
  else if(tab==='profile'){wrap.append(await memberProfile(user,personal));}
- else if(tab==='stats'){wrap.append(await statsPanel(events,user,year));}
+ else if(tab==='stats'){wrap.append(await statsPanel(events,user,year,roster,admin));}
  else if(tab==='birthdays'){wrap.append(await birthdaysPanel(roster));}
  else if(tab==='recap'&&december&&(admin||recap?.published)){wrap.append(await recapPanel(events,year,recap,admin));}
  else{const list=el('div',null,'event-list');if(!chosen.length)list.append(empty(t('Não há eventos nesta lista.','No events in this list.')));chosen.forEach((event,i)=>list.append(eventCard(event,roster,attendance[i],user,admin)));wrap.append(list);}
@@ -159,7 +159,7 @@ async function annualMetrics(events,year,uid,scope='past'){
  return {events:list.length,going,registered,distinctMembers:members.size,personal,personalRegistered,maybe,no,unanswered,monthly};
 }
 function teamMetrics(m,scope='past'){const grid=el('div',null,'hub-stats');const label=scope==='all'?t('Total de eventos','Total events'):scope==='upcoming'?t('Próximos eventos','Upcoming events'):t('Eventos passados','Past events');grid.append(statCard(m.events,label),statCard(m.going,t('Confirmações de presença','Going responses')),statCard(m.registered,t('Inscrições oficiais confirmadas','Official registrations confirmed')),statCard(m.distinctMembers,t('Membros com presenças confirmadas','Members with going responses')));return grid;}
-async function statsPanel(events,user,year){
+async function statsPanel(events,user,year,roster=[],admin=false){
  const p=panel(t('Estatísticas','Statistics'),t('As estatísticas usam as respostas aos eventos, não uma verificação de presença física. Os eventos cancelados não são contabilizados.','Statistics use event responses, not verified physical attendance. Cancelled events are excluded.'),true);
  const options=el('div',null,'hub-year hub-filters'),sel=el('select'),scope=el('select');
  sel.setAttribute('aria-label',t('Ano','Year'));scope.setAttribute('aria-label',t('Eventos','Events'));
@@ -167,15 +167,17 @@ async function statsPanel(events,user,year){
  for(const y of years){const o=el('option',String(y));o.value=String(y);sel.append(o);}sel.value=String(year);
  for(const [key,label] of [['all',t('Todos os eventos','All events')],['past',t('Eventos realizados','Past events')],['upcoming',t('Próximos eventos','Upcoming events')]]){const o=el('option',label);o.value=key;scope.append(o);}scope.value='all';
  const yearLabel=el('label'),scopeLabel=el('label');yearLabel.append(el('span',t('Ano','Year')),sel);scopeLabel.append(el('span',t('Eventos','Events')),scope);options.append(yearLabel,scopeLabel);
+ const controls=[sel,scope];let memberSelect=null;
+ if(admin&&profile?.role==='admin'){memberSelect=el('select');memberSelect.setAttribute('aria-label',t('Membro','Member'));for(const member of roster){const o=el('option',member.callsign+(member.id===user.uid?t(' (eu)',' (me)'):''));o.value=member.id;memberSelect.append(o);}memberSelect.value=user.uid;const label=el('label');label.append(el('span',t('Membro','Member')),memberSelect);options.append(label);controls.push(memberSelect);}
  const content=el('div');let revision=0;
- const update=async()=>{const seq=++revision,selectedYear=Number(sel.value),selectedScope=scope.value;mLoading(true);try{
- const m=await annualMetrics(events,selectedYear,user.uid,selectedScope);if(seq!==revision)return;
- const personal=el('div',null,'hub-stats');personal.append(statCard(m.personal,t('Confirmei presença','I confirmed going')),statCard(m.personalRegistered,t('Já inscrito','Already registered')),statCard(m.maybe,t('Talvez','Maybe')),statCard(m.no,t('Não vou','Not going')),statCard(m.unanswered,t('Sem resposta','No response')));
+ const update=async()=>{const seq=++revision,selectedYear=Number(sel.value),selectedScope=scope.value,selectedMember=admin&&profile?.role==='admin'&&memberSelect?roster.find(m=>m.id===memberSelect.value):null,selectedUid=selectedMember?.id||user.uid,own=selectedUid===user.uid;mLoading(true);try{
+ const m=await annualMetrics(events,selectedYear,selectedUid,selectedScope);if(seq!==revision)return;
+ const personal=el('div',null,'hub-stats');personal.append(statCard(m.personal,own?t('Confirmei presença','I confirmed going'):t('Presença confirmada','Confirmed going')),statCard(m.personalRegistered,t('Já inscrito','Already registered')),statCard(m.maybe,t('Talvez','Maybe')),statCard(m.no,t('Não vou','Not going')),statCard(m.unanswered,t('Sem resposta','No response')));
  const chart=el('div',null,'hub-months');const max=Math.max(1,...m.monthly);m.monthly.forEach((n,i)=>{const a=el('div',null,'hub-month');const label=new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(selectedYear,i,1)));const bar=el('span',null,'hub-bar');bar.style.height=(n/max*65+3)+'px';a.append(el('strong',String(n)),bar,el('small',label));chart.append(a);});
- content.replaceChildren(el('h3',t('As minhas respostas','My responses')),personal,el('h3',t('A equipa','Team')),teamMetrics(m,selectedScope),el('h3',t('Eventos por mês','Events by month')),chart);
+ content.replaceChildren(el('h3',own?t('As minhas respostas','My responses'):t('Respostas de ','Responses from ')+selectedMember.callsign),personal,el('h3',t('A equipa','Team')),teamMetrics(m,selectedScope),el('h3',t('Eventos por mês','Events by month')),chart);
  }finally{if(seq===revision)mLoading(false);}};
  function mLoading(active){content.setAttribute('aria-busy',String(active));if(active)content.replaceChildren(el('p',t('A carregar estatísticas…','Loading statistics…'),'muted'));}
- for(const control of [sel,scope])control.addEventListener('change',()=>update().catch(e=>msg(errorMessage(e),true)));p.append(options,content);await update();return p;
+ for(const control of controls)control.addEventListener('change',()=>update().catch(e=>msg(errorMessage(e),true)));p.append(options,content);await update();return p;
 }
 function nextBirthday(md,today=lisbonDay()){if(!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(md))return null;let y=Number(today.slice(0,4));for(let i=0;i<5;i++,y++){const d=y+'-'+md;if(validDateKey(d)&&d>=today)return d;}return null;}
 async function birthdaysPanel(roster){const p=panel(t('Aniversários','Birthdays'),t('Aniversários dos membros com data de nascimento registada e partilhada.','Birthdays of members with a recorded and shared date of birth.'),true);const shares=await Promise.all(roster.map(m=>getDoc(birthdayRef(m.id))));const today=lisbonDay(),list=roster.map((m,i)=>({name:m.callsign,day:nextBirthday(shares[i].exists()?shares[i].data().monthDay:'',today)})).filter(x=>x.day).sort((a,b)=>a.day.localeCompare(b.day)||a.name.localeCompare(b.name));if(!list.length)p.append(empty(t('Ainda não há aniversários partilhados.','No birthdays shared yet.')));for(const item of list){const row=el('div',null,'birthday-row');const days=expiryDays(item.day,today);row.append(el('strong',item.name),el('span',days===0?t('Hoje!','Today!'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.day+'T00:00:00Z'))+' · '+days+' '+t('dias','days'),days===0?'status':'muted'));p.append(row);}p.append(button(t('Atualizar os meus dados','Update my details'),async()=>{tab='profile';await renderDashboard()}));return p;}
