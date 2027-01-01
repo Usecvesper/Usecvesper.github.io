@@ -11,3 +11,9 @@ The public GitHub Pages files contain no private events, attendance, passwords, 
 ## Notes
 The date and deadline are entered using the device's timezone and displayed in Europe/Lisbon. Use a Portugal-time device for entry. Account approval is not automatic. Admins can cancel events and revoke ordinary member access; no user can self-promote. Cancelled or past events remain in history.
 No Cloud Functions, storage, SMS, billing account or paid features are required. If a free quota is exhausted, functionality may pause rather than charge. No offline or local storage substitute is used for private records. 
+
+## Dados pessoais e inscrições externas
+
+Os dados pessoais ficam em `memberDetails/{uid}` (nome real, nome e número da APD e NIF). Apenas o próprio membro aprovado pode editar os seus dados; o próprio membro e administradores aprovados podem consultar o registo. O NIF é opcional e, quando preenchido, deve ter nove dígitos. Os dados não são publicados na lista de presenças nem enviados automaticamente a formulários externos.
+
+O campo `signupUrl` dos eventos é opcional e apresenta uma ligação para a inscrição oficial, separada do registo de presença da equipa.

@@ -21,7 +21,7 @@ function field(name,type,label,value='',required=true,limit){const wrap=el('labe
 function submit(form,label,fn){const b=el('button',label,'button');b.type='submit';form.append(b);form.addEventListener('submit',e=>{e.preventDefault();busy(b,()=>fn(new FormData(form)));});}
 function empty(text){return el('div',text,'empty')}
 let auth,db,current=null,profile=null,stopProfile=null,epoch=0,tab='upcoming';
-const profileRef=uid=>doc(db,'members',uid),eventsRef=()=>collection(db,'events');
+const profileRef=uid=>doc(db,'members',uid),privateRef=uid=>doc(db,'memberDetails',uid),eventsRef=()=>collection(db,'events');
 const signedIn=()=>auth?.currentUser;
 const formatDate=d=>new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Lisbon'}).format(d);
 function renderAuth(mode='login'){
@@ -62,12 +62,13 @@ async function renderDashboard(){
  const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
  const upcoming=events.filter(e=>e.start.toMillis()>=Date.now()&&e.status==='active');
  const chosen=tab==='past'?events.filter(e=>e.start.toMillis()<Date.now()||e.status==='cancelled').reverse():upcoming;
- const attendance=await Promise.all(chosen.map(e=>getDocs(collection(db,'events',e.id,'attendance'))));
+ const attendance=(tab==='upcoming'||tab==='past')?await Promise.all(chosen.map(e=>getDocs(collection(db,'events',e.id,'attendance')))):[];
  if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;
  const wrap=el('div');const welcome=el('div',null,'welcome');const greeting=el('div');greeting.append(el('h2',pf.callsign),el('p',admin?t('Administrador','Administrator'):t('Membro','Member')));welcome.append(greeting,button(t('Atualizar','Refresh'),renderDashboard));wrap.append(welcome);
  const stats=el('div',null,'portal-summary');for(const [number,label] of [[upcoming.length,t('Próximos eventos','Upcoming events')],[roster.length,t('Membros ativos','Active members')],[events.filter(e=>e.start.toMillis()<Date.now()&&e.status==='active').length,t('Eventos passados','Past events')]]){const c=el('div',null,'summary-card');c.append(el('strong',String(number)),el('small',label));stats.append(c);}wrap.append(stats);
- const tabs=el('div',null,'tabs');for(const [key,label] of [['upcoming',t('Próximos eventos','Upcoming events')],['past',t('Histórico / cancelados','History / cancelled')],...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));tabs.append(b);}wrap.append(tabs);
+ const tabs=el('div',null,'tabs');for(const [key,label] of [['upcoming',t('Próximos eventos','Upcoming events')],['past',t('Histórico / cancelados','History / cancelled')],['profile',t('Os meus dados','My details')],...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));tabs.append(b);}wrap.append(tabs);
  if(tab==='admin'&&admin){wrap.append(await adminPanel(events));}
+ else if(tab==='profile'){wrap.append(await memberProfile(user));}
  else{const list=el('div',null,'event-list');if(!chosen.length)list.append(empty(t('Não há eventos nesta lista.','No events in this list.')));chosen.forEach((event,i)=>list.append(eventCard(event,roster,attendance[i],user,admin)));wrap.append(list);}
  if(run===dashboardRun&&current===user&&profile?.status==='approved')view.replaceChildren(wrap);
 }
@@ -75,16 +76,41 @@ function eventCard(event,roster,snap,user,admin){
  const card=el('article',null,'event-card'),date=event.start.toDate(),dateBox=el('div',null,'date-box');
  dateBox.append(el('strong',new Intl.DateTimeFormat('pt-PT',{day:'numeric',timeZone:'Europe/Lisbon'}).format(date)),el('span',new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'Europe/Lisbon'}).format(date).toUpperCase()));card.append(dateBox);
  const info=el('div'),heading=el('div',null,'event-heading');heading.append(el('h3',event.title));if(event.status==='cancelled')heading.append(el('span',t('Cancelado','Cancelled'),'status cancelled'));info.append(heading,el('p',formatDate(date)+' · '+event.venue+(event.cost?' · '+event.cost:''),'meta'));if(event.description)info.append(el('p',event.description));
+ const signup=safeExternalURL(event.signupUrl);if(signup&&event.status==='active'&&event.start.toMillis()>=Date.now()){const link=el('a',t('Inscrição oficial ↗','Official registration ↗'),'button signup-link');link.href=signup;link.target='_blank';link.rel='noopener noreferrer';info.append(link,el('p',t('A inscrição externa é independente da resposta de presença.','External registration is separate from your team RSVP.'),'muted'));}
  const people=new Map(snap.docs.map(d=>[d.id,d.data().status]));const totals=Object.keys(responses).map(key=>roster.filter(m=>people.get(m.id)===key).length);info.append(el('p',totals[0]+' '+responses.going+' · '+totals[1]+' '+responses.maybe+' · '+totals[2]+' '+responses['not-going'],'status'));
  const open=event.status==='active'&&event.deadline.toMillis()>=Date.now()&&event.start.toMillis()>=Date.now();info.append(el('p',(event.deadline.toMillis()===event.start.toMillis()?t('Inscrições até ao início do evento','RSVPs open until the event starts'):t('Prazo: ','Deadline: ')+formatDate(event.deadline.toDate()))+(open?'':t(' · Encerrado',' · Closed')),'meta'));
  const controls=el('div',null,'response-row');for(const [key,label] of Object.entries(responses)){const b=button(label,async()=>{await setDoc(doc(db,'events',event.id,'attendance',user.uid),{status:key});await renderDashboard();msg(t('Presença atualizada.','Attendance updated.'));},'response');b.disabled=!open;b.setAttribute('aria-pressed',String(people.get(user.uid)===key));controls.append(b);}info.append(controls);
  const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')));const names=el('div',null,'attendance');roster.forEach(m=>{const row=el('div');row.append(el('strong',m.callsign),el('div',responses[people.get(m.id)]||t('Sem resposta','No response'),'muted'));names.append(row)});details.append(names);info.append(details);card.append(info);return card;
 }
+function safeExternalURL(value){if(typeof value!=='string'||!value.trim())return '';try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password&&u.href.length<=2048?u.href:'';}catch{return '';}}
+async function memberProfile(user){
+ const snapshot=await getDoc(privateRef(user.uid)),d=snapshot.exists()?snapshot.data():{};
+ const p=panel(t('Os meus dados','My details'),t('Dados privados para gestão de inscrições em eventos. Apenas tu e os administradores da equipa os podem consultar.','Private details for event administration. Only you and team administrators can view them.'),true);
+ const form=el('form');const real=field('realName','text',t('Nome completo','Full name'),d.realName||'',true,120);real.lastChild.minLength=2;real.lastChild.autocomplete='name';
+ const apd=field('apdName','text',t('Nome da APD','APD name'),d.apdName||'',false,120);
+ const number=field('apdNumber','text',t('Número da APD','APD number'),d.apdNumber||'',false,60);
+ const nif=field('nif','text','NIF',d.nif||'',false,9);nif.lastChild.inputMode='numeric';nif.lastChild.pattern='[0-9]{9}';nif.lastChild.autocomplete='off';
+ form.append(real,apd,number,nif);
+ submit(form,t('Guardar dados','Save details'),async data=>{
+  const record={realName:String(data.get('realName')||'').trim(),apdName:String(data.get('apdName')||'').trim(),apdNumber:String(data.get('apdNumber')||'').trim(),nif:String(data.get('nif')||'').trim()};
+  if(record.realName.length<2||(record.nif&&!/^[0-9]{9}$/.test(record.nif))){msg(t('Indica um nome completo e, se preenchido, um NIF de 9 algarismos.','Enter a full name and, if supplied, a nine-digit NIF.'),true);return;}
+  await setDoc(privateRef(user.uid),record);msg(t('Dados guardados.','Details saved.'));
+ });
+ p.append(form);return p;
+}
+async function memberPrivateDetails(member,row){
+ const existing=row.querySelector('.member-private');if(existing){existing.remove();return;}
+ const snap=await getDoc(privateRef(member.id));const info=el('div',null,'member-private');
+ if(!snap.exists()){info.append(el('p',t('O membro ainda não preencheu os dados.','This member has not entered their details.'),'muted'));}
+ else{const d=snap.data();for(const [label,value]of[[t('Nome completo','Full name'),d.realName],[t('Nome da APD','APD name'),d.apdName],[t('Número da APD','APD number'),d.apdNumber],['NIF',d.nif]]){const item=el('div');item.append(el('span',label,'muted'),el('strong',value||'—'));info.append(item);}}
+ if(row.isConnected&&profile?.status==='approved'&&profile?.role==='admin')row.append(info);
+}
 function eventForm(event){
- const form=el('form',null,'admin-form');form.append(field('title','text',t('Nome do evento','Event name'),event?.title||'',true,100));const grid=el('div',null,'form-grid');grid.append(field('start','datetime-local',t('Data e hora (hora local)','Start (local time)'),event?toLocalInput(event.start.toDate()):''),field('deadline','datetime-local',t('Prazo de inscrição (opcional, hora local)','RSVP deadline (optional, local time)'),event&&event.deadline.toMillis()!==event.start.toMillis()?toLocalInput(event.deadline.toDate()):'',false));form.append(grid,field('venue','text',t('Local','Location'),event?.venue||'',false,180),field('cost','text',t('Preço','Price'),event?.cost||'',false,40),field('description','textarea',t('Informações','Details'),event?.description||'',false,2000));
+ const form=el('form',null,'admin-form');form.append(field('title','text',t('Nome do evento','Event name'),event?.title||'',true,100));const grid=el('div',null,'form-grid');grid.append(field('start','datetime-local',t('Data e hora (hora local)','Start (local time)'),event?toLocalInput(event.start.toDate()):''),field('deadline','datetime-local',t('Prazo de inscrição (opcional, hora local)','RSVP deadline (optional, local time)'),event&&event.deadline.toMillis()!==event.start.toMillis()?toLocalInput(event.deadline.toDate()):'',false));form.append(grid,field('venue','text',t('Local','Location'),event?.venue||'',false,180),field('cost','text',t('Preço','Price'),event?.cost||'',false,40),field('signupUrl','url',t('Link de inscrição (opcional)','Registration link (optional)'),event?.signupUrl||'',false,2048),field('description','textarea',t('Informações','Details'),event?.description||'',false,2000));
  submit(form,event?t('Guardar alterações','Save changes'):t('Criar evento','Create event'),async data=>{
  const start=new Date(String(data.get('start'))),deadlineValue=String(data.get('deadline')||'').trim(),deadline=deadlineValue?new Date(deadlineValue):start,title=String(data.get('title')).trim();if(!title||!Number.isFinite(start.getTime())||!Number.isFinite(deadline.getTime())||deadline>start){msg(t('Verifica as datas e o nome.','Check the title and dates.'),true);return;}
- const record={title,start:Timestamp.fromDate(start),deadline:Timestamp.fromDate(deadline),venue:String(data.get('venue')).trim(),cost:String(data.get('cost')).trim(),description:String(data.get('description')).trim(),status:event?.status||'active'};
+ const signupRaw=String(data.get('signupUrl')||'').trim(),signupUrl=safeExternalURL(signupRaw);if(signupRaw&&!signupUrl){msg(t('Indica um link HTTP ou HTTPS válido.','Enter a valid HTTP or HTTPS link.'),true);return;}
+ const record={title,start:Timestamp.fromDate(start),deadline:Timestamp.fromDate(deadline),venue:String(data.get('venue')).trim(),cost:String(data.get('cost')).trim(),description:String(data.get('description')).trim(),signupUrl:signupUrl||'',status:event?.status||'active'};
  if(event)await updateDoc(doc(db,'events',event.id),record);else await addDoc(eventsRef(),record);await renderDashboard();msg(t('Evento guardado.','Event saved.'));
  });return form;
 }
@@ -93,7 +119,7 @@ async function adminPanel(events){
  for(const e of events){const row=el('div',null,'member-row');const name=el('div');name.append(el('strong',e.title),el('div',formatDate(e.start.toDate())+' · '+(e.status==='cancelled'?t('Cancelado','Cancelled'):t('Ativo','Active')),'muted'));const controls=el('div',null,'portal-actions');controls.append(button(t('Editar','Edit'),()=>{const old=row.querySelector('form');if(old)old.remove();else row.append(eventForm(e));}),button(e.status==='cancelled'?t('Reativar','Reactivate'):t('Cancelar evento','Cancel event'),async()=>{if(!confirm(t('Alterar estado deste evento?','Change this event status?')))return;await updateDoc(doc(db,'events',e.id),{status:e.status==='cancelled'?'active':'cancelled'});await renderDashboard()}));row.append(name,controls);list.append(row);}p.append(list);section.append(p);
  const m=panel(t('Gerir membros','Manage members'),t('Confirma o identificador do pedido com a pessoa pelo canal habitual antes de aprovar.','Verify the request identifier with the person via your usual team channel before approving.'),true);const snap=await getDocs(collection(db,'members'));const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
  for(const member of all){const row=el('div',null,'member-row'),name=el('div');const states={pending:t('Pendente','Pending'),approved:t('Aprovado','Approved'),rejected:t('Sem acesso','Access revoked')};name.append(el('strong',member.callsign),el('div',states[member.status]+' · '+(member.role==='admin'?'Admin':t('Membro','Member')),'muted'),el('div',member.id,'muted'));row.append(name);
- if(member.role==='member'){const actions=el('div',null,'toolbar');for(const [status,label] of [['approved',t('Aprovar','Approve')],['rejected',t('Revogar acesso','Revoke access')]])if(member.status!==status)actions.append(button(label,async()=>{if(!confirm(t('Confirmar alteração de acesso para ','Confirm access change for ')+member.callsign+'?'))return;await updateDoc(profileRef(member.id),{status});await renderDashboard()}));row.append(actions);}m.append(row);}
+ const actions=el('div',null,'toolbar');if(member.status==='approved')actions.append(button(t('Ver dados','View details'),()=>memberPrivateDetails(member,row)));if(member.role==='member'){for(const [status,label] of [['approved',t('Aprovar','Approve')],['rejected',t('Revogar acesso','Revoke access')]])if(member.status!==status)actions.append(button(label,async()=>{if(!confirm(t('Confirmar alteração de acesso para ','Confirm access change for ')+member.callsign+'?'))return;await updateDoc(profileRef(member.id),{status});await renderDashboard()}));}if(actions.childElementCount)row.append(actions);m.append(row);}
  section.append(m);return section;
 }
 if(!firebaseConfig){view.replaceChildren(panel(t('Área em preparação','Portal under preparation'),t('O acesso estará disponível quando a configuração de segurança estiver concluída.','Access will be available when secure setup is complete.')));}

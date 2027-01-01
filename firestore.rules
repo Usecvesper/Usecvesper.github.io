@@ -10,14 +10,16 @@ service cloud.firestore {
     function admin() { return approved() && myProfile().data.role == 'admin'; }
     function validEvent() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['title','start','deadline','venue','cost','description','status'])
+      return d.keys().hasOnly(['title','start','deadline','venue','cost','description','status','signupUrl'])
         && d.keys().hasAll(['title','start','deadline','venue','cost','description','status'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 100
         && d.start is timestamp && d.deadline is timestamp && d.deadline <= d.start
         && d.venue is string && d.venue.size() <= 180
         && d.cost is string && d.cost.size() <= 40
         && d.description is string && d.description.size() <= 2000
-        && d.status in ['active','cancelled'];
+        && d.status in ['active','cancelled']
+        && (!('signupUrl' in d) || (d.signupUrl is string && d.signupUrl.size() <= 2048
+          && (d.signupUrl == '' || d.signupUrl.matches('https?://.+'))));
     }
     match /members/{uid} {
       allow get: if self(uid) || admin() || (approved() && resource.data.status == 'approved');
@@ -32,6 +34,22 @@ service cloud.firestore {
       allow update: if admin() && resource.data.role == 'member'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status in ['approved','pending','rejected'];
+      allow delete: if false;
+    }
+    // Private information is separate from the shared callsign roster.
+    match /memberDetails/{uid} {
+      allow get: if approved() && (self(uid) || (admin()
+        && exists(/databases/$(database)/documents/members/$(uid))
+        && get(/databases/$(database)/documents/members/$(uid)).data.status == 'approved'));
+      allow list: if false;
+      allow create, update: if approved() && self(uid)
+        && request.resource.data.keys().hasOnly(['realName','apdName','apdNumber','nif'])
+        && request.resource.data.keys().hasAll(['realName','apdName','apdNumber','nif'])
+        && request.resource.data.realName is string && request.resource.data.realName.size() >= 2 && request.resource.data.realName.size() <= 120
+        && request.resource.data.apdName is string && request.resource.data.apdName.size() <= 120
+        && request.resource.data.apdNumber is string && request.resource.data.apdNumber.size() <= 60
+        && request.resource.data.nif is string
+        && (request.resource.data.nif == '' || request.resource.data.nif.matches('[0-9]{9}'));
       allow delete: if false;
     }
     match /events/{eventId} {
