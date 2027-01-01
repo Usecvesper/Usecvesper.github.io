@@ -36,22 +36,97 @@ service cloud.firestore {
         && request.resource.data.status in ['approved','pending','rejected'];
       allow delete: if false;
     }
-    // Private information is separate from the shared callsign roster.
+    function targetApproved(uid) {
+      return exists(/databases/$(database)/documents/members/$(uid))
+        && get(/databases/$(database)/documents/members/$(uid)).data.status == 'approved';
+    }
+    function dateKey(v) {
+      return v is string && (v == '' || v.matches('(19[0-9]{2}|20[0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'));
+    }
+    function validPrivate(d) {
+      return d.keys().hasOnly(['realName','apdName','apdNumber','nif','birthday','apdExpiry','lastAdminEdit'])
+        && d.keys().hasAll(['realName','apdName','apdNumber','nif'])
+        && d.realName is string && d.realName.size() >= 2 && d.realName.size() <= 120
+        && d.apdName is string && d.apdName.size() <= 120
+        && d.apdNumber is string && d.apdNumber.size() <= 60
+        && d.nif is string && (d.nif == '' || d.nif.matches('[0-9]{9}'))
+        && (!('birthday' in d) || dateKey(d.birthday))
+        && (!('apdExpiry' in d) || dateKey(d.apdExpiry))
+        && (!('lastAdminEdit' in d) || (d.lastAdminEdit is string && d.lastAdminEdit.size() == 20));
+    }
+    function loggedEdit(uid, fields, oldId) {
+      let id = request.resource.data.lastAdminEdit;
+      let log = getAfter(/databases/$(database)/documents/memberDetails/$(uid)/changes/$(id)).data;
+      return admin() && request.auth.uid != uid && targetApproved(uid)
+        && id != oldId && fields.size() > 0
+        && !exists(/databases/$(database)/documents/memberDetails/$(uid)/changes/$(id))
+        && log.adminUid == request.auth.uid && log.adminCallsign == myProfile().data.callsign
+        && log.changedAt == request.time && log.seen == false && log.fields.toSet() == fields;
+    }
+    // Private member data and immutable, owner-visible admin edit notices.
     match /memberDetails/{uid} {
-      allow get: if approved() && (self(uid) || (admin()
-        && exists(/databases/$(database)/documents/members/$(uid))
-        && get(/databases/$(database)/documents/members/$(uid)).data.status == 'approved'));
+      allow get: if approved() && (self(uid) || (admin() && targetApproved(uid)));
       allow list: if false;
-      allow create, update: if approved() && self(uid)
-        && request.resource.data.keys().hasOnly(['realName','apdName','apdNumber','nif','birthday'])
-        && request.resource.data.keys().hasAll(['realName','apdName','apdNumber','nif'])
-        && request.resource.data.realName is string && request.resource.data.realName.size() >= 2 && request.resource.data.realName.size() <= 120
-        && request.resource.data.apdName is string && request.resource.data.apdName.size() <= 120
-        && request.resource.data.apdNumber is string && request.resource.data.apdNumber.size() <= 60
-        && request.resource.data.nif is string
-        && (request.resource.data.nif == '' || request.resource.data.nif.matches('[0-9]{9}'))
-        && (!('birthday' in request.resource.data) || (request.resource.data.birthday is string
-          && (request.resource.data.birthday == '' || request.resource.data.birthday.matches('(19[0-9]{2}|20[0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'))));
+      allow create: if validPrivate(request.resource.data)
+        && ((approved() && self(uid) && !('lastAdminEdit' in request.resource.data))
+          || ('lastAdminEdit' in request.resource.data
+            && loggedEdit(uid, request.resource.data.keys().toSet().difference(['lastAdminEdit'].toSet()), '')));
+      allow update: if validPrivate(request.resource.data)
+        && ((approved() && self(uid) && request.resource.data.get('lastAdminEdit','') == resource.data.get('lastAdminEdit',''))
+          || ('lastAdminEdit' in request.resource.data
+            && loggedEdit(uid, request.resource.data.diff(resource.data).affectedKeys().difference(['lastAdminEdit'].toSet()), resource.data.get('lastAdminEdit',''))));
+      allow delete: if false;
+      match /changes/{changeId} {
+        allow get, list: if approved() && self(uid);
+        allow create: if admin() && request.auth.uid != uid && targetApproved(uid)
+          && request.resource.data.keys().hasOnly(['adminUid','adminCallsign','fields','changedAt','seen'])
+          && request.resource.data.keys().hasAll(['adminUid','adminCallsign','fields','changedAt','seen'])
+          && request.resource.data.adminUid == request.auth.uid
+          && request.resource.data.adminCallsign == myProfile().data.callsign
+          && request.resource.data.changedAt == request.time
+          && request.resource.data.seen == false
+          && request.resource.data.fields is list && request.resource.data.fields.size() > 0
+          && request.resource.data.fields.size() <= 6
+          && request.resource.data.fields.hasOnly(['realName','birthday','apdName','apdNumber','apdExpiry','nif'])
+          && getAfter(/databases/$(database)/documents/memberDetails/$(uid)).data.lastAdminEdit == changeId
+          && (!exists(/databases/$(database)/documents/memberDetails/$(uid))
+            || get(/databases/$(database)/documents/memberDetails/$(uid)).data.get('lastAdminEdit','') != changeId);
+        allow update: if approved() && self(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
+          && request.resource.data.seen == true;
+        allow delete: if false;
+      }
+    }
+    // Only the member may consent to sharing day/month. Admins may clear consent when correcting birth date.
+    match /birthdayShares/{uid} {
+      allow get: if approved() && targetApproved(uid);
+      allow list: if false;
+      allow create, update: if request.resource.data.keys().hasOnly(['monthDay'])
+        && request.resource.data.monthDay is string
+        && ((approved() && self(uid)
+          && (request.resource.data.monthDay == ''
+            || (request.resource.data.monthDay.matches('(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+              && getAfter(/databases/$(database)/documents/memberDetails/$(uid)).data.birthday.matches('....-' + request.resource.data.monthDay))))
+          || (admin() && request.auth.uid != uid && targetApproved(uid)
+            && request.resource.data.monthDay == ''
+            && getAfter(/databases/$(database)/documents/memberDetails/$(uid)).data.get('birthday','') !=
+              (exists(/databases/$(database)/documents/memberDetails/$(uid)) ? get(/databases/$(database)/documents/memberDetails/$(uid)).data.get('birthday','') : '')));
+      allow delete: if false;
+    }
+    match /annualRecaps/{recapId} {
+      allow get: if recapId == 'current' && approved() && request.time.month() == 12
+        && (admin() || (resource.data.published == true && resource.data.year == request.time.year()));
+      allow list: if false;
+      allow create, update: if recapId == 'current' && admin() && request.time.month() == 12
+        && request.resource.data.keys().hasOnly(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt'])
+        && request.resource.data.keys().hasAll(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt'])
+        && request.resource.data.year == request.time.year()
+        && request.resource.data.events is int && request.resource.data.events >= 0
+        && request.resource.data.going is int && request.resource.data.going >= 0
+        && request.resource.data.registered is int && request.resource.data.registered >= 0 && request.resource.data.registered <= request.resource.data.going
+        && request.resource.data.distinctMembers is int && request.resource.data.distinctMembers >= 0 && request.resource.data.distinctMembers <= request.resource.data.going
+        && request.resource.data.published is bool
+        && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time;
       allow delete: if false;
     }
     match /events/{eventId} {

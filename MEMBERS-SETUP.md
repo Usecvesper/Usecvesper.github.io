@@ -19,3 +19,9 @@ Os dados pessoais ficam em `memberDetails/{uid}` (nome real, nome e número da A
 O campo `signupUrl` dos eventos é opcional e apresenta uma ligação para a inscrição oficial, separada do registo de presença da equipa.
 
 A data de nascimento é opcional, guardada exclusivamente nos dados privados. Nos eventos com ligação oficial, a resposta `going-registered` (Vou e já me inscrevi) confirma a inscrição pelo próprio membro e conta no total de pessoas que vão; não envia uma inscrição ao organizador.
+
+## Team hub
+- `memberDetails.apdExpiry` stores an optional ISO date; the member sees a yellow renewal alert 1–30 days before expiry and red from the expiry day onwards, with a link to ADAM.
+- Birthday sharing is opt-in. Only an opted-in day/month is in `birthdayShares/{uid}`; year, NIF and private details remain outside the approved-member roster. An admin correction to the birthday clears sharing until the member opts in again.
+- Admin edits to another approved member are transactionally linked to a new immutable audit notice under `memberDetails/{uid}/changes/{id}`; the member alone can acknowledge it. Logs show field labels, admin callsign and time, not old identifiers. The rules must be deployed before the new client.
+- Statistics count recorded responses for past active events, not verified attendance. The annual recap uses a reviewed aggregate snapshot in `annualRecaps/current` with the current year, publisher, and time; members can access it only during December and after publication. Admins may republish or withdraw it.

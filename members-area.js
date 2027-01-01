@@ -1,7 +1,7 @@
 import {firebaseConfig} from './firebase-config.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,reload,getIdToken} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getFirestore,doc,collection,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,Timestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {getFirestore,doc,collection,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,Timestamp,onSnapshot,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const en=new URLSearchParams(location.search).get('lang')==='en';
 const t=(pt,english)=>en?english:pt, $=s=>document.querySelector(s), view=$('#view'), notice=$('#notice');
 document.documentElement.lang=en?'en':'pt-PT';
@@ -21,7 +21,7 @@ function field(name,type,label,value='',required=true,limit){const wrap=el('labe
 function submit(form,label,fn){const b=el('button',label,'button');b.type='submit';form.append(b);form.addEventListener('submit',e=>{e.preventDefault();busy(b,()=>fn(new FormData(form)));});}
 function empty(text){return el('div',text,'empty')}
 let auth,db,current=null,profile=null,stopProfile=null,epoch=0,tab='upcoming';
-const profileRef=uid=>doc(db,'members',uid),privateRef=uid=>doc(db,'memberDetails',uid),eventsRef=()=>collection(db,'events');
+const profileRef=uid=>doc(db,'members',uid),privateRef=uid=>doc(db,'memberDetails',uid),eventsRef=()=>collection(db,'events'),birthdayRef=uid=>doc(db,'birthdayShares',uid),changesRef=uid=>collection(db,'memberDetails',uid,'changes'),recapRef=()=>doc(db,'annualRecaps','current');
 const signedIn=()=>auth?.currentUser;
 const formatDate=d=>new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Lisbon'}).format(d);
 function renderAuth(mode='login'){
@@ -55,23 +55,34 @@ async function route(user){
 const responses={'going-registered':t('Vou e já me inscrevi','Going and already registered'),'going':t('Vou','Going'),'maybe':t('Talvez','Maybe'),'not-going':t('Não vou','Not going')};
 function localDateKey(date=new Date()){return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,10);}
 function validBirthday(value){if(value==='')return true;if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<'1900-01-01'||value>localDateKey())return false;const d=new Date(value+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value;}
-function displayBirthday(value){return validBirthday(value||'')&&value?new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'';}
+function displayBirthday(value){return validBirthday(value||'')&&value?displayDay(value):'';}
+function displayDay(value){return value&&validDateKey(value)?new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T00:00:00Z')):'';}
+function validDateKey(v){if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||v<'1900-01-01'||v>'2099-12-31')return false;let d=new Date(v+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
+function lisbonDay(date=new Date()){const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date),v=k=>p.find(x=>x.type===k).value;return v('year')+'-'+v('month')+'-'+v('day');}
+function expiryDays(v,today=lisbonDay()){return validDateKey(v)?Math.round((Date.parse(v+'T00:00:00Z')-Date.parse(today+'T00:00:00Z'))/86400000):null;}
+function expiryState(v){const n=expiryDays(v);return n===null?'':n<=0?'expired':n<=30?'soon':'valid';}
 const toLocalInput=date=>{const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);return d.toISOString().slice(0,16)};
 let dashboardRun=0;
 async function renderDashboard(){
  const run=++dashboardRun,user=current,pf=profile,admin=pf?.role==='admin';if(!user||pf?.status!=='approved')return;
- const [eventSnap,rosterSnap]=await Promise.all([getDocs(eventsRef()),getDocs(query(collection(db,'members'),where('status','==','approved')))]);
+ const [eventSnap,rosterSnap,privateSnap,alertsSnap]=await Promise.all([getDocs(eventsRef()),getDocs(query(collection(db,'members'),where('status','==','approved'))),getDoc(privateRef(user.uid)),getDocs(query(changesRef(user.uid),where('seen','==',false)))]);
+ const personal=privateSnap.exists()?privateSnap.data():{},today=lisbonDay(),december=today.slice(5,7)==='12',year=Number(today.slice(0,4));let recap=null;
+ if(december){try{const s=await getDoc(recapRef());if(s.exists()&&s.data().year===year&&(admin||s.data().published))recap=s.data();}catch(e){if(e.code!=='permission-denied')throw e;}}
  const events=eventSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.start.toMillis()-b.start.toMillis());
  const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
  const upcoming=events.filter(e=>e.start.toMillis()>=Date.now()&&e.status==='active');
+ if(tab==='recap'&&(!december||(!admin&&!recap?.published)))tab='upcoming';
  const chosen=tab==='past'?events.filter(e=>e.start.toMillis()<Date.now()||e.status==='cancelled').reverse():upcoming;
  const attendance=(tab==='upcoming'||tab==='past')?await Promise.all(chosen.map(e=>getDocs(collection(db,'events',e.id,'attendance')))):[];
  if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;
- const wrap=el('div');const welcome=el('div',null,'welcome');const greeting=el('div');greeting.append(el('h2',pf.callsign),el('p',admin?t('Administrador','Administrator'):t('Membro','Member')));welcome.append(greeting,button(t('Atualizar','Refresh'),renderDashboard));wrap.append(welcome);
+ const wrap=el('div');const welcome=el('div',null,'welcome');const greeting=el('div');greeting.append(el('h2',pf.callsign),el('p',admin?t('Administrador','Administrator'):t('Membro','Member')));welcome.append(greeting,button(t('Atualizar','Refresh'),renderDashboard));wrap.append(welcome);const renewal=apdNotice(personal.apdExpiry);if(renewal)wrap.append(renewal);for(const d of alertsSnap.docs.sort((a,b)=>(b.data().changedAt?.toMillis()||0)-(a.data().changedAt?.toMillis()||0))){wrap.append(changeNotice(d,user));}
  const stats=el('div',null,'portal-summary');for(const [number,label] of [[upcoming.length,t('Próximos eventos','Upcoming events')],[roster.length,t('Membros ativos','Active members')],[events.filter(e=>e.start.toMillis()<Date.now()&&e.status==='active').length,t('Eventos passados','Past events')]]){const c=el('div',null,'summary-card');c.append(el('strong',String(number)),el('small',label));stats.append(c);}wrap.append(stats);
- const tabs=el('div',null,'tabs');for(const [key,label] of [['upcoming',t('Próximos eventos','Upcoming events')],['past',t('Histórico / cancelados','History / cancelled')],['profile',t('Os meus dados','My details')],...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));tabs.append(b);}wrap.append(tabs);
+ const tabs=el('div',null,'tabs');for(const [key,label] of [['upcoming',t('Próximos eventos','Upcoming events')],['past',t('Histórico / cancelados','History / cancelled')],['stats',t('Estatísticas','Statistics')],['birthdays',t('Aniversários','Birthdays')],['profile',t('Os meus dados','My details')],...(december&&(admin||recap?.published)?[['recap',t('Resumo anual','Annual recap')]]:[]),...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));tabs.append(b);}wrap.append(tabs);
  if(tab==='admin'&&admin){wrap.append(await adminPanel(events));}
- else if(tab==='profile'){wrap.append(await memberProfile(user));}
+ else if(tab==='profile'){wrap.append(await memberProfile(user,personal));}
+ else if(tab==='stats'){wrap.append(await statsPanel(events,user,year));}
+ else if(tab==='birthdays'){wrap.append(await birthdaysPanel(roster));}
+ else if(tab==='recap'&&december&&(admin||recap?.published)){wrap.append(await recapPanel(events,year,recap,admin));}
  else{const list=el('div',null,'event-list');if(!chosen.length)list.append(empty(t('Não há eventos nesta lista.','No events in this list.')));chosen.forEach((event,i)=>list.append(eventCard(event,roster,attendance[i],user,admin)));wrap.append(list);}
  if(run===dashboardRun&&current===user&&profile?.status==='approved')view.replaceChildren(wrap);
 }
@@ -86,30 +97,76 @@ function eventCard(event,roster,snap,user,admin){
  const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')));const names=el('div',null,'attendance');roster.forEach(m=>{const row=el('div');row.append(el('strong',m.callsign),el('div',responses[people.get(m.id)]||t('Sem resposta','No response'),'muted'));names.append(row)});details.append(names);info.append(details);card.append(info);return card;
 }
 function safeExternalURL(value){if(typeof value!=='string'||!value.trim())return '';try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password&&u.href.length<=2048?u.href:'';}catch{return '';}}
-async function memberProfile(user){
- const snapshot=await getDoc(privateRef(user.uid)),d=snapshot.exists()?snapshot.data():{};
- const p=panel(t('Os meus dados','My details'),t('Dados privados para gestão de inscrições em eventos. Apenas tu e os administradores da equipa os podem consultar.','Private details for event administration. Only you and team administrators can view them.'),true);
- const form=el('form');const real=field('realName','text',t('Nome completo','Full name'),d.realName||'',true,120);real.lastChild.minLength=2;real.lastChild.autocomplete='name';
- const apd=field('apdName','text',t('Nome da APD','APD name'),d.apdName||'',false,120);
- const number=field('apdNumber','text',t('Número da APD','APD number'),d.apdNumber||'',false,60);
- const nif=field('nif','text','NIF',d.nif||'',false,9);nif.lastChild.inputMode='numeric';nif.lastChild.pattern='[0-9]{9}';nif.lastChild.autocomplete='off';
- const birthday=field('birthday','date',t('Data de nascimento','Date of birth'),d.birthday||'',false);birthday.lastChild.min='1900-01-01';birthday.lastChild.max=localDateKey();birthday.lastChild.autocomplete='bday';
- form.append(real,birthday,apd,number,nif);
+
+const profileFields=['realName','birthday','apdName','apdNumber','apdExpiry','nif'];
+const fieldNames={realName:t('Nome completo','Full name'),birthday:t('Data de nascimento','Date of birth'),apdName:t('Nome da APD','APD name'),apdNumber:t('Número da APD','APD number'),apdExpiry:t('Data de validade da APD','APD expiry date'),nif:'NIF'};
+function apdNotice(value){
+ const days=expiryDays(value),state=expiryState(value);if(!['soon','expired'].includes(state))return null;
+ const n=el('section',null,'hub-alert '+state);n.setAttribute('role','status');
+ const info=el('div');info.append(el('strong',state==='expired'?t('Renova a tua APD','Renew your APD'):t('A tua APD está a expirar','Your APD is expiring')),el('p',state==='expired'?t('A validade da tua APD terminou ou termina hoje. Renova-a e atualiza os teus dados.','Your APD has expired or expires today. Renew it and update your details.'):t('Faltam '+days+' dias para o fim da validade da tua APD.','Your APD expires in '+days+' days.')));
+ const a=el('a',t('Renova através da ADAM ↗','Renew through ADAM ↗'),'hub-link');a.href='https://airsoftmondego.pt';a.target='_blank';a.rel='noopener noreferrer';info.append(a);n.append(info,button(t('Os meus dados','My details'),async()=>{tab='profile';await renderDashboard()}));return n;
+}
+function changeNotice(s,user){const d=s.data(),n=el('section',null,'hub-alert data-change');n.setAttribute('role','status');const info=el('div');info.append(el('strong',t('Os teus dados foram alterados','Your details were updated')),el('p',d.adminCallsign+' '+t('alterou os seguintes dados: ','changed the following details: ')+(d.fields||[]).map(x=>fieldNames[x]||x).join(', ')+(d.changedAt?' · '+formatDate(d.changedAt.toDate()):'')));n.append(info,button(t('Tomei conhecimento','Acknowledge'),async()=>{await updateDoc(doc(changesRef(user.uid),s.id),{seen:true});await renderDashboard()}));return n;}
+function profileForm(d,shared,save,owner){
+ const form=el('form');const real=field('realName','text',fieldNames.realName,d.realName||'',true,120);real.lastChild.minLength=2;real.lastChild.autocomplete='name';
+ const birthday=field('birthday','date',fieldNames.birthday,d.birthday||'',false);birthday.lastChild.min='1900-01-01';birthday.lastChild.max=lisbonDay();birthday.lastChild.autocomplete='bday';
+ const apd=field('apdName','text',fieldNames.apdName,d.apdName||'',false,120),number=field('apdNumber','text',fieldNames.apdNumber,d.apdNumber||'',false,60);
+ const expiry=field('apdExpiry','date',fieldNames.apdExpiry,d.apdExpiry||'',false);expiry.lastChild.min='1900-01-01';expiry.lastChild.max='2099-12-31';
+ const paint=()=>{expiry.lastChild.classList.remove('expiry-soon','expiry-expired');const s=expiryState(expiry.lastChild.value);if(s==='soon'||s==='expired')expiry.lastChild.classList.add('expiry-'+s);};expiry.lastChild.addEventListener('change',paint);paint();
+ const nif=field('nif','text','NIF',d.nif||'',false,9);nif.lastChild.inputMode='numeric';nif.lastChild.pattern='[0-9]{9}';nif.lastChild.autocomplete='off';form.append(real,birthday,apd,number,expiry,nif);
+ if(owner){const check=el('label',null,'birthday-consent'),control=el('input');control.type='checkbox';control.name='shareBirthday';control.checked=shared;check.append(control,el('span',t('Mostrar o dia e mês do meu aniversário aos membros (sem ano de nascimento).','Share the day and month of my birthday with members (not the year of birth).')));form.append(check);}
  submit(form,t('Guardar dados','Save details'),async data=>{
-  const record={realName:String(data.get('realName')||'').trim(),apdName:String(data.get('apdName')||'').trim(),apdNumber:String(data.get('apdNumber')||'').trim(),nif:String(data.get('nif')||'').trim(),birthday:String(data.get('birthday')||'').trim()};
-  if(!validBirthday(record.birthday)){msg(t('Indica uma data de nascimento válida.','Enter a valid date of birth.'),true);return;}
+  const record=Object.fromEntries(profileFields.map(k=>[k,String(data.get(k)||'').trim()]));
+  if(!validBirthday(record.birthday)||record.birthday>lisbonDay()||(record.apdExpiry&&!validDateKey(record.apdExpiry))){msg(t('Verifica as datas introduzidas.','Check the dates entered.'),true);return;}
   if(record.realName.length<2||(record.nif&&!/^[0-9]{9}$/.test(record.nif))){msg(t('Indica um nome completo e, se preenchido, um NIF de 9 algarismos.','Enter a full name and, if supplied, a nine-digit NIF.'),true);return;}
-  await setDoc(privateRef(user.uid),record);msg(t('Dados guardados.','Details saved.'));
- });
- p.append(form);return p;
+  if(owner&&data.has('shareBirthday')&&!record.birthday){msg(t('Indica a data de nascimento para partilhar o aniversário.','Enter your birth date to share your birthday.'),true);return;}
+  await save(record,owner&&data.has('shareBirthday'));
+ });return form;
+}
+async function memberProfile(user,d){
+ const share=await getDoc(birthdayRef(user.uid)),p=panel(t('Os meus dados','My details'),t('Dados privados para gestão de inscrições em eventos. Apenas tu e os administradores podem consultá-los. A partilha do aniversário é opcional.','Private details for event administration. Only you and administrators can view them. Birthday sharing is optional.'),true);
+ p.append(profileForm(d,share.exists()&&share.data().monthDay===String(d.birthday||'').slice(5),async(record,sharing)=>{
+  await runTransaction(db,async tx=>{tx.set(privateRef(user.uid),record,{merge:true});if(sharing)tx.set(birthdayRef(user.uid),{monthDay:record.birthday.slice(5)});else tx.set(birthdayRef(user.uid),{monthDay:''});});
+  await renderDashboard();msg(t('Dados guardados.','Details saved.'));
+ },true));return p;
 }
 async function memberPrivateDetails(member,row){
  const existing=row.querySelector('.member-private');if(existing){existing.remove();return;}
- const snap=await getDoc(privateRef(member.id));const info=el('div',null,'member-private');
- if(!snap.exists()){info.append(el('p',t('O membro ainda não preencheu os dados.','This member has not entered their details.'),'muted'));}
- else{const d=snap.data();for(const [label,value]of[[t('Nome completo','Full name'),d.realName],[t('Data de nascimento','Date of birth'),displayBirthday(d.birthday)],[t('Nome da APD','APD name'),d.apdName],[t('Número da APD','APD number'),d.apdNumber],['NIF',d.nif]]){const item=el('div');item.append(el('span',label,'muted'),el('strong',value||'—'));info.append(item);}}
+ const snap=await getDoc(privateRef(member.id)),d=snap.exists()?snap.data():{},info=el('div',null,'member-private');
+ if(!snap.exists())info.append(el('p',t('O membro ainda não preencheu os dados.','This member has not entered their details.'),'muted'));
+ else for(const key of profileFields){const item=el('div');const value=key==='birthday'?displayBirthday(d[key]):key==='apdExpiry'?displayDay(d[key]):d[key];item.append(el('span',fieldNames[key],'muted'),el('strong',value||'—'));if(key==='apdExpiry'&&['soon','expired'].includes(expiryState(d[key])))item.classList.add('expiry-'+expiryState(d[key]));info.append(item);}
+ if(member.id!==current.uid){const toggle=button(t('Editar dados','Edit details'),()=>{const old=info.querySelector('form');if(old){old.remove();return;}info.append(profileForm(d,false,async record=>{
+  const actor=current,pf=profile;if(!actor||pf?.role!=='admin')return;
+  const changeRef=doc(changesRef(member.id));
+  const changed=await runTransaction(db,async tx=>{
+   const oldSnap=await tx.get(privateRef(member.id)),old=oldSnap.exists()?oldSnap.data():{};
+   const fields=profileFields.filter(k=>(old[k]||'')!==record[k]);if(!fields.length)return false;
+   // Only existing or nonempty optional fields are written, preserving accurate changed-field logs.
+   const patch={};for(const k of fields)patch[k]=record[k];for(const k of ['realName','apdName','apdNumber','nif'])if(!(k in old)&&!(k in patch)){patch[k]=record[k];fields.push(k);}
+   tx.set(privateRef(member.id),{...patch,lastAdminEdit:changeRef.id},{merge:true});
+   tx.set(changeRef,{adminUid:actor.uid,adminCallsign:pf.callsign,fields,changedAt:serverTimestamp(),seen:false});
+   if(fields.includes('birthday'))tx.set(birthdayRef(member.id),{monthDay:''});
+   return true;
+  });
+  if(!changed){msg(t('Não há alterações.','No changes.'));return;}await renderDashboard();msg(t('Dados atualizados. O membro receberá um aviso.','Details updated. The member will receive a notice.'));
+ },false));});info.append(toggle);}
  if(row.isConnected&&profile?.status==='approved'&&profile?.role==='admin')row.append(info);
 }
+function statCard(number,label){const n=el('div',null,'summary-card');n.append(el('strong',String(number)),el('small',label));return n;}
+function confirmed(s){return s==='going'||s==='going-registered'}
+function yearEvents(events,year){return events.filter(e=>e.status==='active'&&e.start.toMillis()<Date.now()&&Number(lisbonDay(e.start.toDate()).slice(0,4))===year);}
+async function annualMetrics(events,year,uid){
+ const list=yearEvents(events,year),snaps=await Promise.all(list.map(e=>getDocs(collection(db,'events',e.id,'attendance'))));let going=0,registered=0,personal=0,personalRegistered=0,maybe=0,no=0,unanswered=0;const members=new Set(),monthly=Array(12).fill(0);
+ list.forEach((e,i)=>{monthly[Number(lisbonDay(e.start.toDate()).slice(5,7))-1]++;const docs=snaps[i].docs;for(const d of docs){const s=d.data().status;if(confirmed(s)){going++;members.add(d.id);if(s==='going-registered')registered++;}}const s=docs.find(d=>d.id===uid)?.data().status;if(confirmed(s)){personal++;if(s==='going-registered')personalRegistered++;}else if(s==='maybe')maybe++;else if(s==='not-going')no++;else unanswered++;});
+ return {events:list.length,going,registered,distinctMembers:members.size,personal,personalRegistered,maybe,no,unanswered,monthly};
+}
+function teamMetrics(m){const grid=el('div',null,'hub-stats');grid.append(statCard(m.events,t('Eventos passados','Past events')),statCard(m.going,t('Confirmações de presença','Going responses')),statCard(m.registered,t('Inscrições oficiais confirmadas','Official registrations confirmed')),statCard(m.distinctMembers,t('Membros com presenças confirmadas','Members with going responses')));return grid;}
+async function statsPanel(events,user,year){const p=panel(t('Estatísticas','Statistics'),t('As estatísticas usam as respostas aos eventos passados, não uma verificação de presença física.','Statistics use past event responses, not verified physical attendance.'),true);const options=el('div',null,'hub-year');const sel=el('select');sel.setAttribute('aria-label',t('Ano','Year'));const years=[...new Set([year,...events.map(e=>Number(lisbonDay(e.start.toDate()).slice(0,4)))])].sort((a,b)=>b-a);for(const y of years){const o=el('option',String(y));o.value=String(y);sel.append(o);}const content=el('div');let revision=0;const update=async()=>{const seq=++revision,m=await annualMetrics(events,Number(sel.value),user.uid);if(seq!==revision)return;const personal=el('div',null,'hub-stats');personal.append(statCard(m.personal,t('Confirmei presença','I confirmed going')),statCard(m.personalRegistered,t('Já inscrito','Already registered')),statCard(m.maybe,t('Talvez','Maybe')),statCard(m.no,t('Não vou','Not going')),statCard(m.unanswered,t('Sem resposta','No response')));const chart=el('div',null,'hub-months');const max=Math.max(1,...m.monthly);m.monthly.forEach((n,i)=>{const a=el('div',null,'hub-month');const label=new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(year,i,1)));const bar=el('span',null,'hub-bar');bar.style.height=(n/max*65+3)+'px';a.append(el('strong',String(n)),bar,el('small',label));chart.append(a);});content.replaceChildren(el('h3',t('As minhas respostas','My responses')),personal,el('h3',t('A equipa','Team')),teamMetrics(m),el('h3',t('Eventos por mês','Events by month')),chart);};sel.addEventListener('change',()=>update().catch(e=>msg(errorMessage(e),true)));options.append(el('span',t('Ano','Year')),sel);p.append(options,content);await update();return p;}
+function nextBirthday(md,today=lisbonDay()){if(!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(md))return null;let y=Number(today.slice(0,4));for(let i=0;i<5;i++,y++){const d=y+'-'+md;if(validDateKey(d)&&d>=today)return d;}return null;}
+async function birthdaysPanel(roster){const p=panel(t('Aniversários','Birthdays'),t('Só aparecem membros que escolheram partilhar o dia e mês de nascimento.','Only members who chose to share their birth day and month appear.'),true);const shares=await Promise.all(roster.map(m=>getDoc(birthdayRef(m.id))));const today=lisbonDay(),list=roster.map((m,i)=>({name:m.callsign,day:nextBirthday(shares[i].exists()?shares[i].data().monthDay:'',today)})).filter(x=>x.day).sort((a,b)=>a.day.localeCompare(b.day)||a.name.localeCompare(b.name));if(!list.length)p.append(empty(t('Ainda não há aniversários partilhados.','No birthdays shared yet.')));for(const item of list){const row=el('div',null,'birthday-row');const days=expiryDays(item.day,today);row.append(el('strong',item.name),el('span',days===0?t('Hoje!','Today!'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.day+'T00:00:00Z'))+' · '+days+' '+t('dias','days'),days===0?'status':'muted'));p.append(row);}p.append(button(t('Gerir partilha do meu aniversário','Manage birthday sharing'),async()=>{tab='profile';await renderDashboard()}));return p;}
+async function recapPanel(events,year,recap,admin){const p=panel(t('Resumo anual','Annual recap')+' '+year,t('Disponível em dezembro após revisão da administração.','Available in December after administrator review.'),true);
+ if(admin){const m=await annualMetrics(events,year,current.uid);p.append(el('h3',t('Pré-visualização para aprovação','Preview for approval')),teamMetrics(m),el('p',t('Contagens baseadas nas respostas aos eventos passados. Revê os valores antes de publicar.','Counts are based on past event responses. Review them before publishing.'),'muted'),button(t(recap?.published?'Atualizar resumo publicado':'Aprovar e publicar resumo',recap?.published?'Update published recap':'Approve and publish recap'),async()=>{if(!confirm(t('Publicar estes valores para os membros?','Publish these totals for members?')))return;await setDoc(recapRef(),{year,events:m.events,going:m.going,registered:m.registered,distinctMembers:m.distinctMembers,published:true,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard();msg(t('Resumo publicado.','Recap published.'));},'button'));if(recap?.published)p.append(button(t('Retirar publicação','Unpublish'),async()=>{await updateDoc(recapRef(),{published:false,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard()}));}
+ if(recap?.published)p.append(el('h3',t('Resumo publicado','Published recap')),teamMetrics(recap),el('p',t('Baseado nas confirmações registadas, não em presenças verificadas.','Based on recorded confirmations, not verified attendance.'),'muted'));else if(!admin)p.append(empty(t('Ainda não disponível.','Not available yet.')));return p;}
 function eventForm(event){
  const form=el('form',null,'admin-form');form.append(field('title','text',t('Nome do evento','Event name'),event?.title||'',true,100));const grid=el('div',null,'form-grid');grid.append(field('start','datetime-local',t('Data e hora (hora local)','Start (local time)'),event?toLocalInput(event.start.toDate()):''),field('deadline','datetime-local',t('Prazo de inscrição (opcional, hora local)','RSVP deadline (optional, local time)'),event&&event.deadline.toMillis()!==event.start.toMillis()?toLocalInput(event.deadline.toDate()):'',false));form.append(grid,field('venue','text',t('Local','Location'),event?.venue||'',false,180),field('cost','text',t('Preço','Price'),event?.cost||'',false,40),field('signupUrl','url',t('Link de inscrição (opcional)','Registration link (optional)'),event?.signupUrl||'',false,2048),field('description','textarea',t('Informações','Details'),event?.description||'',false,2000));
  submit(form,event?t('Guardar alterações','Save changes'):t('Criar evento','Create event'),async data=>{
