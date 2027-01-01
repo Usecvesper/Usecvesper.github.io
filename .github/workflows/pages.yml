@@ -24,7 +24,8 @@ jobs:
       - name: Preparar ficheiros públicos
         run: |
           mkdir _site
-          cp *.html style.css app.js content.js editor.css editor.js albums.json sitemap.xml sitemap.txt robots.txt _site/
+          cp *.html style.css app.js content.js editor.css editor.js albums.json sitemap.xml sitemap.txt robots.txt members-area.css members-area.js firebase-config.js _site/
+          test -s _site/members-area.css && test -s _site/members-area.js && test -s _site/firebase-config.js
           cp -R assets _site/
           touch _site/.nojekyll
       - name: Criar miniaturas e fotografias de visualização
