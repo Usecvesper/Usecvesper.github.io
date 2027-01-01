@@ -98,15 +98,15 @@ window.VESPER = {
       "originEn": "Aveiro"
     },
     {
-      "name": "O_jV",
-      "title": "Presença não confirmada",
+      "name": "ALPHA",
+      "title": "O Operador",
       "origin": "",
-      "role": "Informação indisponível",
-      "bio": "O_jV.\n\nÉ o único nome confirmado nesta ficha. Não há fotografia atual, historial verificável ou informação disponível sobre a sua especialidade.\n\nAs tentativas de completar o registo terminam sempre no mesmo ponto: informação insuficiente. O nome permanece entre os operadores da Vesper. O resto continua por esclarecer.",
+      "role": "Operador USEC | Experiência de terreno",
+      "bio": "Há quem entre para a USEC à procura de parecer um operador. ALPHA não precisa de parecer nada. Há uma diferença entre conhecer a imagem e conhecer o que ela representa, e essa diferença torna-se evidente assim que se conhece ALPHA.\n\nNão faz grandes discursos sobre o passado. A experiência revela-se nos pormenores: na calma, na disciplina e na naturalidade com que assume o seu lugar entre os restantes elementos da unidade. Para ele, a identidade USEC não é uma personagem que se veste quando começa uma operação.\n\nO dossier 08 pode ser recente. O operador que lhe dá nome não é um principiante. Se alguém perguntar à Vesper o que é um verdadeiro operador, basta uma resposta: «ALPHA.»",
       "image": "assets/member-placeholder.svg",
-      "titleEn": "Unconfirmed Presence",
-      "roleEn": "Information unavailable",
-      "bioEn": "O_jV.\n\nIt is the only confirmed name in this dossier. There is no current photograph, verifiable history or available information about his speciality.\n\nAttempts to complete the record always reach the same point: insufficient information. His name remains among Vesper’s operators. The rest is still unknown.",
+      "titleEn": "The Operator",
+      "roleEn": "USEC operator | Field experience",
+      "bioEn": "Some join USEC hoping to look like an operator. ALPHA has nothing to prove. There is a difference between knowing the image and knowing what it stands for, and that difference becomes clear the moment you meet ALPHA.\n\nHe makes no grand speeches about his past. His experience shows in the details: in his composure, discipline and the ease with which he takes his place among the rest of the unit. To him, the USEC identity is not a character he puts on when an operation begins.\n\nDossier 08 may be new. The operator whose name it bears is no beginner. If anyone asks Vesper what a real operator looks like, one answer will do: “ALPHA.”",
       "originEn": ""
     },
     {
