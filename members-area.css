@@ -111,3 +111,15 @@
 .portal .delete-event-button:hover{border-color:#ff8989;color:#ffb0b0;background:#351f1f}
 .portal .delete-event-confirm{flex-basis:100%;padding:14px;border:1px solid #864848;background:#2c1b1b;color:#ffc1c1}
 .portal .delete-event-confirm p{font-size:13px;margin:6px 0 12px}
+
+
+/* Actual attendance: distinct from RSVPs, accessible at desktop and mobile widths. */
+.portal .verified-body{padding:10px 0 4px;min-width:0}
+.portal .verified-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,160px);gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.portal .verified-row strong,.portal .verified-row small{display:block;overflow-wrap:anywhere}
+.portal .verified-row small{font-size:12px;margin-top:3px}
+.portal .verified-row select,.portal .verified-state{width:100%;min-width:0;border:1px solid var(--line);background:#222;padding:9px;color:#b8b8b8;font-size:13px;font-weight:700;min-height:44px}
+.portal .verified-state{display:flex;align-items:center;justify-content:center;text-align:center}
+.portal .verified-row [data-actual=present]{color:#c7e83d;border-color:#596b32;background:#222a17}
+.portal .verified-row [data-actual=absent]{color:#f58d8d;border-color:#784444;background:#30201f}
+@media(max-width:420px){.portal .verified-row{grid-template-columns:minmax(0,1fr) minmax(0,125px);gap:7px}.portal .verified-row select,.portal .verified-state{font-size:12px;padding:8px}}

@@ -99,7 +99,45 @@ function eventCard(event,roster,snap,user,admin){
  const people=new Map(snap.docs.map(d=>[d.id,d.data().status]));const count=key=>roster.filter(m=>people.get(m.id)===key).length,registered=count('going-registered'),going=count('going')+registered;info.append(el('p',going+' '+responses.going+((signup||registered)?' ('+registered+' '+t('já inscritos','already registered')+')':'')+' · '+count('maybe')+' '+responses.maybe+' · '+count('not-going')+' '+responses['not-going']+' · '+roster.filter(m=>!Object.hasOwn(responses,people.get(m.id))).length+' '+t('Sem resposta','No response'),'status'));
  const open=event.status==='active'&&event.deadline.toMillis()>=Date.now()&&event.start.toMillis()>=Date.now();info.append(el('p',(event.deadline.toMillis()===event.start.toMillis()?t('Inscrições até ao início do evento','RSVPs open until the event starts'):t('Prazo: ','Deadline: ')+formatDate(event.deadline.toDate()))+(open?'':t(' · Encerrado',' · Closed')),'meta'));
  const controls=el('div',null,'response-row');for(const [key,label] of Object.entries(responses)){if(key==='going-registered'&&!signup&&people.get(user.uid)!==key)continue;const b=button(label,async()=>{await setDoc(doc(db,'events',event.id,'attendance',user.uid),{status:key});await renderDashboard();msg(t('Presença atualizada.','Attendance updated.'));},'response'+(key==='going-registered'?' response-registered':''));b.disabled=!open||(key==='going-registered'&&!signup);b.setAttribute('aria-pressed',String(people.get(user.uid)===key));controls.append(b);}info.append(controls);
- const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')),attendanceOverview(roster,people,Boolean(signup)||registered>0));info.append(details);card.append(info);return card;
+ const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')),attendanceOverview(roster,people,Boolean(signup)||registered>0));info.append(details);if(event.status==='active'&&event.start.toMillis()<Date.now())info.append(verifiedAttendancePanel(event,roster,people,user,admin));card.append(info);return card;
+}
+const actualLabels={unverified:t('Por confirmar','Unverified'),present:t('Presente','Present'),absent:t('Ausente','Absent')};
+const actualRef=id=>collection(db,'events',id,'verifiedAttendance');
+function verifiedAttendancePanel(event,roster,people,user,admin){
+ const details=el('details',null,'verified-attendance'),summary=el('summary',t('Presença real','Actual attendance')),body=el('div',null,'verified-body');details.append(summary,body);
+ let loaded=false,loading=false;
+ details.addEventListener('toggle',async()=>{
+  if(!details.open||loaded||loading)return;
+  loading=true;body.replaceChildren(el('p',t('A carregar…','Loading…'),'muted'));
+  try{
+   const snap=await getDocs(actualRef(event.id)),records=new Map(snap.docs.map(d=>[d.id,d.data().status]));
+   if(current!==user||profile?.status!=='approved')return;
+   const counts=el('p',null,'status'),rows=el('div',null,'verified-rows');
+   const refresh=()=>{const present=roster.filter(m=>records.get(m.id)==='present').length,absent=roster.filter(m=>records.get(m.id)==='absent').length;counts.textContent=present+' '+t('Presentes','Present')+' · '+absent+' '+t('Ausentes','Absent')+' · '+(roster.length-present-absent)+' '+t('Por confirmar','Unverified');};
+   body.replaceChildren(el('p',admin?t('Regista quem esteve efetivamente presente, independentemente da resposta. As alterações são guardadas automaticamente.','Record who actually attended, regardless of their response. Changes save automatically.'):t('Presenças registadas pela administração.','Attendance recorded by administrators.'),'muted'),counts,rows);
+   for(const member of roster){
+    const row=el('div',null,'verified-row'),who=el('div'),state=records.get(member.id)||'unverified';
+    who.append(el('strong',member.callsign),el('small',t('Resposta: ','RSVP: ')+(responses[people.get(member.id)]||t('Sem resposta','No response')),'muted'));
+    row.append(who);
+    if(admin){
+     const select=el('select');select.setAttribute('aria-label',t('Presença real de ','Actual attendance for ')+member.callsign);
+     for(const [key,label] of Object.entries(actualLabels)){const o=el('option',label);o.value=key;select.append(o);}
+     const paint=()=>{select.dataset.actual=select.value;};select.value=state;paint();
+     select.addEventListener('change',async()=>{
+      const next=select.value,old=records.get(member.id)||'unverified';select.disabled=true;paint();
+      try{
+       if(current!==user||profile?.role!=='admin'||profile?.status!=='approved')throw Error('not authorized');
+       await setDoc(doc(actualRef(event.id),member.id),{status:next,reviewedBy:user.uid,reviewedAt:serverTimestamp()});
+       records.set(member.id,next);refresh();msg(t('Presença real guardada.','Actual attendance saved.'));
+      }catch(e){select.value=old;msg(errorMessage(e),true);}finally{paint();select.disabled=false;}
+     });row.append(select);
+    }else{const badge=el('span',actualLabels[state]||actualLabels.unverified,'verified-state');badge.dataset.actual=state;row.append(badge);}
+    rows.append(row);
+   }
+   refresh();loaded=true;
+  }catch(e){body.replaceChildren(el('p',errorMessage(e),'muted'));}finally{loading=false;}
+ });
+ return details;
 }
 function attendanceOverview(roster,people,externalRegistration){
  const definitions=[
@@ -180,11 +218,16 @@ function yearEvents(events,year,scope='past',now=Date.now()){return events.filte
 async function annualMetrics(events,year,uid,scope='past'){
  const list=yearEvents(events,year,scope),snaps=await Promise.all(list.map(e=>getDocs(collection(db,'events',e.id,'attendance'))));let going=0,registered=0,personal=0,personalRegistered=0,maybe=0,no=0,unanswered=0;const members=new Set(),monthly=Array(12).fill(0);
  list.forEach((e,i)=>{monthly[Number(lisbonDay(e.start.toDate()).slice(5,7))-1]++;const docs=snaps[i].docs;for(const d of docs){const s=d.data().status;if(confirmed(s)){going++;members.add(d.id);if(s==='going-registered')registered++;}}const s=docs.find(d=>d.id===uid)?.data().status;if(confirmed(s)){personal++;if(s==='going-registered')personalRegistered++;}else if(s==='maybe')maybe++;else if(s==='not-going')no++;else unanswered++;});
- return {events:list.length,going,registered,distinctMembers:members.size,personal,personalRegistered,maybe,no,unanswered,monthly};
+ const past=list.filter(e=>e.start.toMillis()<Date.now()),actual=await Promise.all(past.map(e=>getDocs(actualRef(e.id))));
+ let actualPresent=0,actualAbsent=0,ownPresent=0,ownAbsent=0;const actualMembers=new Set();let reviewedEvents=0;
+ for(const snap of actual){let reviewed=false;for(const d of snap.docs){const status=d.data().status;if(status==='present'){actualPresent++;actualMembers.add(d.id);reviewed=true;if(d.id===uid)ownPresent++;}else if(status==='absent'){actualAbsent++;reviewed=true;if(d.id===uid)ownAbsent++;}}if(reviewed)reviewedEvents++;}
+ return {events:list.length,going,registered,distinctMembers:members.size,personal,personalRegistered,maybe,no,unanswered,monthly,actualPresent,actualAbsent,actualDistinctMembers:actualMembers.size,reviewedEvents,ownPresent,ownAbsent,ownUnverified:past.length-ownPresent-ownAbsent};
 }
 function teamMetrics(m,scope='past'){const grid=el('div',null,'hub-stats');const label=scope==='all'?t('Total de eventos','Total events'):scope==='upcoming'?t('Próximos eventos','Upcoming events'):t('Eventos passados','Past events');grid.append(statCard(m.events,label),statCard(m.going,t('Confirmações de presença','Going responses')),statCard(m.registered,t('Inscrições oficiais confirmadas','Official registrations confirmed')),statCard(m.distinctMembers,t('Membros com presenças confirmadas','Members with going responses')));return grid;}
+function actualTeamMetrics(m){const grid=el('div',null,'hub-stats');if(m.actualPresent===undefined){grid.append(empty(t('Ainda não há dados de presença real neste resumo.','This recap has no actual attendance data yet.')));return grid;}grid.append(statCard(m.actualPresent,t('Presenças reais','Actual attendances')),statCard(m.actualAbsent,t('Ausências registadas','Recorded absences')),statCard(m.actualDistinctMembers,t('Membros que participaram','Members who attended')),statCard(m.reviewedEvents,t('Eventos com presença registada','Events with recorded attendance')));return grid;}
+function actualPersonalMetrics(m){const grid=el('div',null,'hub-stats');grid.append(statCard(m.ownPresent,t('Presente','Present')),statCard(m.ownAbsent,t('Ausente','Absent')),statCard(m.ownUnverified,t('Por confirmar','Unverified')));return grid;}
 async function statsPanel(events,user,year,roster=[],admin=false){
- const p=panel(t('Estatísticas','Statistics'),t('As estatísticas usam as respostas aos eventos, não uma verificação de presença física. Os eventos cancelados não são contabilizados.','Statistics use event responses, not verified physical attendance. Cancelled events are excluded.'),true);
+ const p=panel(t('Estatísticas','Statistics'),t('As respostas e as presenças reais registadas pela administração são contabilizadas separadamente. Os eventos cancelados não são contabilizados.','RSVPs and actual attendance recorded by administrators are counted separately. Cancelled events are excluded.'),true);
  const options=el('div',null,'hub-year hub-filters'),sel=el('select'),scope=el('select');
  sel.setAttribute('aria-label',t('Ano','Year'));scope.setAttribute('aria-label',t('Eventos','Events'));
  const years=[...new Set([year,...events.map(e=>Number(lisbonDay(e.start.toDate()).slice(0,4)))])].sort((a,b)=>b-a);
@@ -198,7 +241,7 @@ async function statsPanel(events,user,year,roster=[],admin=false){
  const m=await annualMetrics(events,selectedYear,selectedUid,selectedScope);if(seq!==revision)return;
  const personal=el('div',null,'hub-stats');personal.append(statCard(m.personal,own?t('Confirmei presença','I confirmed going'):t('Presença confirmada','Confirmed going')),statCard(m.personalRegistered,t('Já inscrito','Already registered')),statCard(m.maybe,t('Talvez','Maybe')),statCard(m.no,t('Não vou','Not going')),statCard(m.unanswered,t('Sem resposta','No response')));
  const chart=el('div',null,'hub-months');const max=Math.max(1,...m.monthly);m.monthly.forEach((n,i)=>{const a=el('div',null,'hub-month');const label=new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(selectedYear,i,1)));const bar=el('span',null,'hub-bar');bar.style.height=(n/max*65+3)+'px';a.append(el('strong',String(n)),bar,el('small',label));chart.append(a);});
- content.replaceChildren(el('h3',own?t('As minhas respostas','My responses'):t('Respostas de ','Responses from ')+selectedMember.callsign),personal,el('h3',t('A equipa','Team')),teamMetrics(m,selectedScope),el('h3',t('Eventos por mês','Events by month')),chart);
+ content.replaceChildren(el('h3',own?t('As minhas respostas','My responses'):t('Respostas de ','Responses from ')+selectedMember.callsign),personal,el('h3',t('A equipa','Team')),teamMetrics(m,selectedScope),el('h3',own?t('As minhas presenças reais','My actual attendance'):t('Presenças reais de ','Actual attendance for ')+selectedMember.callsign),actualPersonalMetrics(m),el('h3',t('Presenças reais da equipa','Team actual attendance')),actualTeamMetrics(m),el('h3',t('Eventos por mês','Events by month')),chart);
  }finally{if(seq===revision)mLoading(false);}};
  function mLoading(active){content.setAttribute('aria-busy',String(active));if(active)content.replaceChildren(el('p',t('A carregar estatísticas…','Loading statistics…'),'muted'));}
  for(const control of controls)control.addEventListener('change',()=>update().catch(e=>msg(errorMessage(e),true)));p.append(options,content);await update();return p;
@@ -206,8 +249,8 @@ async function statsPanel(events,user,year,roster=[],admin=false){
 function nextBirthday(md,today=lisbonDay()){if(!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(md))return null;let y=Number(today.slice(0,4));for(let i=0;i<5;i++,y++){const d=y+'-'+md;if(validDateKey(d)&&d>=today)return d;}return null;}
 async function birthdaysPanel(roster){const p=panel(t('Aniversários','Birthdays'),t('Aniversários dos membros com data de nascimento registada e partilhada.','Birthdays of members with a recorded and shared date of birth.'),true);const shares=await Promise.all(roster.map(m=>getDoc(birthdayRef(m.id))));const today=lisbonDay(),list=roster.map((m,i)=>({name:m.callsign,day:nextBirthday(shares[i].exists()?shares[i].data().monthDay:'',today)})).filter(x=>x.day).sort((a,b)=>a.day.localeCompare(b.day)||a.name.localeCompare(b.name));if(!list.length)p.append(empty(t('Ainda não há aniversários partilhados.','No birthdays shared yet.')));for(const item of list){const row=el('div',null,'birthday-row');const days=expiryDays(item.day,today);row.append(el('strong',item.name),el('span',days===0?t('Hoje!','Today!'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.day+'T00:00:00Z'))+' · '+days+' '+t('dias','days'),days===0?'status':'muted'));p.append(row);}p.append(button(t('Atualizar os meus dados','Update my details'),async()=>{tab='profile';await renderDashboard()}));return p;}
 async function recapPanel(events,year,recap,admin){const p=panel(t('Resumo anual','Annual recap')+' '+year,t('Disponível em dezembro após revisão da administração.','Available in December after administrator review.'),true);
- if(admin){const m=await annualMetrics(events,year,current.uid);p.append(el('h3',t('Pré-visualização para aprovação','Preview for approval')),teamMetrics(m),el('p',t('Contagens baseadas nas respostas aos eventos passados. Revê os valores antes de publicar.','Counts are based on past event responses. Review them before publishing.'),'muted'),button(t(recap?.published?'Atualizar resumo publicado':'Aprovar e publicar resumo',recap?.published?'Update published recap':'Approve and publish recap'),async()=>{if(!confirm(t('Publicar estes valores para os membros?','Publish these totals for members?')))return;await setDoc(recapRef(),{year,events:m.events,going:m.going,registered:m.registered,distinctMembers:m.distinctMembers,published:true,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard();msg(t('Resumo publicado.','Recap published.'));},'button'));if(recap?.published)p.append(button(t('Retirar publicação','Unpublish'),async()=>{await updateDoc(recapRef(),{published:false,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard()}));}
- if(recap?.published)p.append(el('h3',t('Resumo publicado','Published recap')),teamMetrics(recap),el('p',t('Baseado nas confirmações registadas, não em presenças verificadas.','Based on recorded confirmations, not verified attendance.'),'muted'));else if(!admin)p.append(empty(t('Ainda não disponível.','Not available yet.')));return p;}
+ if(admin){const m=await annualMetrics(events,year,current.uid);p.append(el('h3',t('Pré-visualização para aprovação','Preview for approval')),teamMetrics(m),el('h3',t('Presenças reais','Actual attendance')),actualTeamMetrics(m),el('p',t('Revê as respostas e presenças reais dos eventos passados antes de publicar.','Review past event responses and actual attendance before publishing.'),'muted'),button(t(recap?.published?'Atualizar resumo publicado':'Aprovar e publicar resumo',recap?.published?'Update published recap':'Approve and publish recap'),async()=>{if(!confirm(t('Publicar estes valores para os membros?','Publish these totals for members?')))return;await setDoc(recapRef(),{year,events:m.events,going:m.going,registered:m.registered,distinctMembers:m.distinctMembers,actualPresent:m.actualPresent,actualAbsent:m.actualAbsent,actualDistinctMembers:m.actualDistinctMembers,reviewedEvents:m.reviewedEvents,published:true,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard();msg(t('Resumo publicado.','Recap published.'));},'button'));if(recap?.published)p.append(button(t('Retirar publicação','Unpublish'),async()=>{await updateDoc(recapRef(),{published:false,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard()}));}
+ if(recap?.published)p.append(el('h3',t('Resumo publicado','Published recap')),teamMetrics(recap),el('h3',t('Presenças reais','Actual attendance')),actualTeamMetrics(recap));else if(!admin)p.append(empty(t('Ainda não disponível.','Not available yet.')));return p;}
 function eventForm(event){
  const form=el('form',null,'admin-form');form.append(field('title','text',t('Nome do evento','Event name'),event?.title||'',true,100));const grid=el('div',null,'form-grid');grid.append(field('start','datetime-local',t('Data e hora (hora local)','Start (local time)'),event?toLocalInput(event.start.toDate()):''),field('deadline','datetime-local',t('Prazo de inscrição (opcional, hora local)','RSVP deadline (optional, local time)'),event&&event.deadline.toMillis()!==event.start.toMillis()?toLocalInput(event.deadline.toDate()):'',false));form.append(grid,field('venue','text',t('Local','Location'),event?.venue||'',false,180),field('cost','text',t('Preço','Price'),event?.cost||'',false,40),field('signupUrl','url',t('Link de inscrição (opcional)','Registration link (optional)'),event?.signupUrl||'',false,2048),field('description','textarea',t('Informações','Details'),event?.description||'',false,2000));
  submit(form,event?t('Guardar alterações','Save changes'):t('Criar evento','Create event'),async data=>{
@@ -240,9 +283,9 @@ function permanentDeleteControl(event,row){
    try{
     // Cancel first to prevent new member responses while collecting the documents to delete.
     await updateDoc(ref,{status:'cancelled'});
-    const snap=await getDocs(collection(db,'events',event.id,'attendance'));
-    if(snap.size>499){msg(t('O evento ficou cancelado, mas tem demasiadas respostas para uma eliminação segura.','The event was cancelled but has too many responses to safely delete in one batch.'),true);return;}
-    const batch=writeBatch(db);for(const d of snap.docs)batch.delete(d.ref);batch.delete(ref);await batch.commit();
+    const [snap,actual]=await Promise.all([getDocs(collection(db,'events',event.id,'attendance')),getDocs(actualRef(event.id))]);
+    if(snap.size+actual.size>499){msg(t('O evento ficou cancelado, mas tem demasiadas respostas para uma eliminação segura.','The event was cancelled but has too many responses to safely delete in one batch.'),true);return;}
+    const batch=writeBatch(db);for(const d of [...snap.docs,...actual.docs])batch.delete(d.ref);batch.delete(ref);await batch.commit();
     await renderDashboard();msg(t('Evento e respostas eliminados definitivamente.','Event and responses permanently deleted.'));
    }catch(e){try{await renderDashboard();}catch{}msg(t('Não foi possível concluir a eliminação. Se o evento ficou cancelado, podes tentar novamente.','Deletion could not be completed. If the event was cancelled, you can retry.'),true);}
   },'secondary delete-event-button');actions.append(cancel,confirm);warning.append(actions);row.append(warning);
@@ -258,3 +301,4 @@ async function adminPanel(events){
 }
 if(!firebaseConfig){view.replaceChildren(panel(t('Área em preparação','Portal under preparation'),t('O acesso estará disponível quando a configuração de segurança estiver concluída.','Access will be available when secure setup is complete.')));}
 else{try{const app=initializeApp(firebaseConfig);auth=getAuth(app);auth.languageCode=t('pt','en');db=getFirestore(app);$('#logout').addEventListener('click',()=>busy($('#logout'),async()=>{await signOut(auth);msg('')}));onAuthStateChanged(auth,user=>route(user).catch(e=>msg(errorMessage(e),true)));}catch(e){view.replaceChildren(empty(t('Serviço indisponível.','Service unavailable.')));msg(errorMessage(e),true);}}
+

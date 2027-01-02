@@ -123,13 +123,21 @@ service cloud.firestore {
         && (admin() || (resource.data.published == true && resource.data.year == request.time.year()));
       allow list: if false;
       allow create, update: if recapId == 'current' && admin() && request.time.month() == 12
-        && request.resource.data.keys().hasOnly(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt'])
+        && request.resource.data.keys().hasOnly(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt','actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
         && request.resource.data.keys().hasAll(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt'])
         && request.resource.data.year == request.time.year()
         && request.resource.data.events is int && request.resource.data.events >= 0
         && request.resource.data.going is int && request.resource.data.going >= 0
         && request.resource.data.registered is int && request.resource.data.registered >= 0 && request.resource.data.registered <= request.resource.data.going
         && request.resource.data.distinctMembers is int && request.resource.data.distinctMembers >= 0 && request.resource.data.distinctMembers <= request.resource.data.going
+        && (!request.resource.data.keys().hasAny(['actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
+          || (request.resource.data.keys().hasAll(['actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
+            && request.resource.data.actualPresent is int && request.resource.data.actualPresent >= 0
+            && request.resource.data.actualAbsent is int && request.resource.data.actualAbsent >= 0
+            && request.resource.data.actualDistinctMembers is int && request.resource.data.actualDistinctMembers >= 0
+            && request.resource.data.actualDistinctMembers <= request.resource.data.actualPresent
+            && request.resource.data.reviewedEvents is int && request.resource.data.reviewedEvents >= 0
+            && request.resource.data.reviewedEvents <= request.resource.data.events))
         && request.resource.data.published is bool
         && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time;
       allow delete: if false;
@@ -139,6 +147,18 @@ service cloud.firestore {
       allow create, update: if admin() && validEvent();
       // Cancel first to lock member responses, then delete the event and response documents together.
       allow delete: if admin() && resource.data.status == 'cancelled';
+      match /verifiedAttendance/{uid} {
+        allow read: if approved();
+        allow create, update: if admin() && targetApproved(uid)
+          && request.resource.data.keys().hasOnly(['status','reviewedBy','reviewedAt'])
+          && request.resource.data.keys().hasAll(['status','reviewedBy','reviewedAt'])
+          && request.resource.data.status in ['present','absent','unverified']
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time
+          && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'active'
+          && get(/databases/$(database)/documents/events/$(eventId)).data.start < request.time;
+        allow delete: if admin() && !existsAfter(/databases/$(database)/documents/events/$(eventId));
+      }
       match /attendance/{uid} {
         allow read: if approved();
         allow create, update: if approved() && self(uid)
