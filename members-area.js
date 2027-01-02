@@ -132,17 +132,22 @@ function verifiedAttendancePanel(event,roster,people,user,admin){
     who.append(el('strong',member.callsign),el('small',t('Resposta: ','RSVP: ')+(responses[people.get(member.id)]||t('Sem resposta','No response')),'muted'));
     row.append(who);
     if(admin){
-     const select=el('select');select.setAttribute('aria-label',t('Presença real de ','Actual attendance for ')+member.callsign);
-     for(const [key,label] of Object.entries(actualLabels)){const o=el('option',label);o.value=key;select.append(o);}
-     const paint=()=>{select.dataset.actual=select.value;};select.value=state;paint();
-     select.addEventListener('change',async()=>{
-      const next=select.value,old=records.get(member.id)||'unverified';select.disabled=true;paint();
-      try{
-       if(current!==user||profile?.role!=='admin'||profile?.status!=='approved')throw Error('not authorized');
-       await setDoc(doc(actualRef(event.id),member.id),{status:next,reviewedBy:user.uid,reviewedAt:serverTimestamp()});
-       records.set(member.id,next);refresh();msg(t('Presença real guardada.','Actual attendance saved.'));
-      }catch(e){select.value=old;msg(errorMessage(e),true);}finally{paint();select.disabled=false;}
-     });row.append(select);
+     const group=el('div',null,'verified-actions'),buttons=new Map();let saving=false;
+     group.setAttribute('role','group');group.setAttribute('aria-label',t('Presença real de ','Actual attendance for ')+member.callsign);row.classList.add('verified-editable');
+     const paint=()=>{const selected=records.get(member.id)||'unverified';for(const [key,b] of buttons){b.setAttribute('aria-pressed',String(key===selected));b.disabled=saving;}group.setAttribute('aria-busy',String(saving));};
+     for(const key of ['present','absent','unverified']){
+      const b=el('button',actualLabels[key],'verified-choice');b.type='button';b.dataset.choice=key;
+      b.addEventListener('click',async()=>{
+       if(saving||key===(records.get(member.id)||'unverified'))return;
+       saving=true;paint();
+       try{
+        if(current!==user||profile?.role!=='admin'||profile?.status!=='approved')throw Error('not authorized');
+        await setDoc(doc(actualRef(event.id),member.id),{status:key,reviewedBy:user.uid,reviewedAt:serverTimestamp()});
+        records.set(member.id,key);refresh();msg(t('Presença real guardada.','Actual attendance saved.'));
+       }catch(e){msg(errorMessage(e),true);}finally{saving=false;paint();}
+      });buttons.set(key,b);group.append(b);
+     }
+     paint();row.append(group);
     }else{const badge=el('span',actualLabels[state]||actualLabels.unverified,'verified-state');badge.dataset.actual=state;row.append(badge);}
     rows.append(row);
    }

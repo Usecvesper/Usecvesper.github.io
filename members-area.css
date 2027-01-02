@@ -128,3 +128,15 @@
 .portal .game-form{margin-top:12px}
 .portal .portal-summary{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 @media(max-width:620px){.portal .portal-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* One-click verified attendance, with only the saved choice highlighted. */
+.portal .verified-row.verified-editable{grid-template-columns:minmax(0,1fr) minmax(0,350px)}
+.portal .verified-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;min-width:0}
+.portal .verified-actions .verified-choice{font-family:inherit;font-weight:700;font-size:12px;line-height:1.25;min-height:44px;width:100%;min-width:0;white-space:normal;padding:8px 5px;border:1px solid var(--line);background:#191919;color:var(--text);cursor:pointer}
+.portal .verified-choice[aria-pressed=true][data-choice=present]{background:#222a17;color:#c7e83d;border-color:#789445}
+.portal .verified-choice[aria-pressed=true][data-choice=absent]{background:#30201f;color:#f58d8d;border-color:#a35b5b}
+.portal .verified-choice[aria-pressed=true][data-choice=unverified]{background:#383838;color:#eee;border-color:#999}
+.portal .verified-choice[aria-pressed=false]:hover{border-color:var(--muted)}
+.portal .verified-choice:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.portal .verified-choice:disabled{opacity:.65;cursor:wait}
+@media(max-width:620px){.portal .verified-row.verified-editable{grid-template-columns:1fr;gap:8px;padding:12px 0}.portal .verified-actions .verified-choice{font-size:12px}}
