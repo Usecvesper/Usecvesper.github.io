@@ -26,6 +26,7 @@ const signedIn=()=>auth?.currentUser;
 // Initial team numbers match the official public roster; admin overrides are persisted in Firestore.
 const initialMemberNumbers=Object.freeze({"DOC":1,"WINNIE":2,"ARAB":3,"CRUZ":4,"FRUTAS":5,"NOMAD":6,"BERNAS":7,"ALPHA":8,"BLITZ":9});
 function memberNumber(member){if(member?.status!=='approved')return null;if(Object.hasOwn(member,'memberNumber'))return Number.isInteger(member.memberNumber)&&member.memberNumber>=1&&member.memberNumber<=99?member.memberNumber:null;return initialMemberNumbers[String(member.callsign||'').trim().toUpperCase()]??null;}
+function compareMembers(a,b){return (memberNumber(a)??Infinity)-(memberNumber(b)??Infinity)||a.callsign.localeCompare(b.callsign);}
 function numberLabel(value){return 'N.º '+String(value).padStart(2,'0');}
 const formatDate=d=>new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/Lisbon'}).format(d);
 function renderAuth(mode='login'){
@@ -73,7 +74,7 @@ async function renderDashboard(){
  const personal=privateSnap.exists()?privateSnap.data():{},today=lisbonDay(),december=today.slice(5,7)==='12',year=Number(today.slice(0,4));let recap=null;
  if(december){try{const s=await getDoc(recapRef());if(s.exists()&&s.data().year===year&&(admin||s.data().published))recap=s.data();}catch(e){if(e.code!=='permission-denied')throw e;}}
  const events=eventSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.start.toMillis()-b.start.toMillis());
- const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
+ const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()})).sort(compareMembers);
  const upcoming=events.filter(e=>e.start.toMillis()>=Date.now()&&e.status==='active');
  if(tab==='recap'&&(!december||(!admin&&!recap?.published)))tab='upcoming';
  const chosen=tab==='past'?events.filter(e=>e.start.toMillis()<Date.now()||e.status==='cancelled').reverse():upcoming;
@@ -250,7 +251,7 @@ function permanentDeleteControl(event,row){
 async function adminPanel(events){
  const section=el('section',null,'admin-area'),p=panel(t('Gerir eventos','Manage events'),null,true);p.append(eventForm());const list=el('div');
  for(const e of events){const row=el('div',null,'member-row');const name=el('div');name.append(el('strong',e.title),el('div',formatDate(e.start.toDate())+' · '+(e.status==='cancelled'?t('Cancelado','Cancelled'):t('Ativo','Active')),'muted'));const controls=el('div',null,'portal-actions');controls.append(button(t('Editar','Edit'),()=>{const old=row.querySelector('form');if(old)old.remove();else row.append(eventForm(e));}),button(e.status==='cancelled'?t('Reativar','Reactivate'):t('Cancelar evento','Cancel event'),async()=>{if(!confirm(t('Alterar estado deste evento?','Change this event status?')))return;await updateDoc(doc(db,'events',e.id),{status:e.status==='cancelled'?'active':'cancelled'});await renderDashboard()}));controls.append(permanentDeleteControl(e,row));row.append(name,controls);list.append(row);}p.append(list);section.append(p);
- const m=panel(t('Gerir membros','Manage members'),t('Confirma a identidade da pessoa pelo canal habitual antes de aprovar.','Verify the identity of the applicant via your usual team channel before approving.'),true);const snap=await getDocs(collection(db,'members'));const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
+ const m=panel(t('Gerir membros','Manage members'),t('Confirma a identidade da pessoa pelo canal habitual antes de aprovar.','Verify the identity of the applicant via your usual team channel before approving.'),true);const snap=await getDocs(collection(db,'members'));const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort(compareMembers);
  for(const member of all){const row=el('div',null,'member-row'),name=el('div');const states={pending:t('Pendente','Pending'),approved:t('Aprovado','Approved'),rejected:t('Sem acesso','Access revoked')};const memberName=el('div',null,'member-name-line');memberName.append(el('strong',member.callsign));const number=memberNumber(member);if(number!==null)memberName.append(el('span',numberLabel(number),'member-number'));name.append(memberName,el('div',states[member.status]+' · '+(member.role==='admin'?'Admin':t('Membro','Member')),'muted'),el('div',member.id,'muted'));row.append(name);
  const actions=el('div',null,'toolbar');if(member.status==='approved')actions.append(button(t('Editar número','Edit number'),()=>toggleMemberNumber(member,row,all)),button(t('Ver dados','View details'),()=>memberPrivateDetails(member,row)));if(member.role==='member'){for(const [status,label] of [['approved',t('Aprovar','Approve')],['rejected',t('Revogar acesso','Revoke access')]])if(member.status!==status)actions.append(button(label,async()=>{if(!confirm(t('Confirmar alteração de acesso para ','Confirm access change for ')+member.callsign+'?'))return;await updateDoc(profileRef(member.id),{status});await renderDashboard()}));}if(actions.childElementCount)row.append(actions);m.append(row);}
  section.append(m);return section;
