@@ -115,7 +115,7 @@ function activityNavigation(key){
  }
  return nav;
 }
-async function renderDashboard(){
+async function renderDashboard({savedProfileUid=null}={}){
  const run=++dashboardRun,user=current,pf=profile,admin=pf?.role==='admin';if(!user||pf?.status!=='approved')return;if(tab==='admin'&&!admin)tab='upcoming';writePortalPreference(user,'tab',tab);
  const [eventSnap,rosterSnap,privateSnap,alertsSnap]=await Promise.all([getDocs(eventsRef()),getDocs(query(collection(db,'members'),where('status','==','approved'))),getDoc(privateRef(user.uid)),getDocs(query(changesRef(user.uid),where('seen','==',false)))]);
  const personal=privateSnap.exists()?privateSnap.data():{},today=lisbonDay(),december=today.slice(5,7)==='12',year=Number(today.slice(0,4));let recap=null;
@@ -133,7 +133,7 @@ async function renderDashboard(){
  const birthdayData=birthdayState(user,roster,today,tab==='birthdays');paintBirthdayCard(birthdayData.list,today,birthdayDate,birthdayCaption);const birthdays=birthdayData.promise;birthdays.then(list=>{if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;paintBirthdayCard(list,today,birthdayDate,birthdayCaption);}).catch(()=>{});
  const tabs=el('div',null,'tabs main-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',t('Secções','Sections'));for(const [key,label] of [['upcoming',t('Eventos','Events')],['games',gameLabel()],['stats',t('Estatísticas','Statistics')],...(december&&(admin||recap?.published)?[['recap',t('Resumo anual','Annual recap')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key||section===key));tabs.append(b);}const navigation=el('div',null,'dashboard-navigation');navigation.append(tabs);if(section)navigation.append(activityNavigation(tab));wrap.append(navigation);
  if(tab==='admin'&&admin){wrap.append(await adminPanel(events));}
- else if(tab==='profile'){wrap.append(await memberProfile(user,personal));}
+ else if(tab==='profile'){wrap.append(await memberProfile(user,personal,savedProfileUid===user.uid));}
  else if(tab==='stats'){wrap.append(await statsPanel(events,user,year,roster,admin));}
  else if(tab==='birthdays'){wrap.append(await birthdaysPanel(roster,await birthdays));}
  else if(tab==='recap'&&december&&(admin||recap?.published)){wrap.append(await recapPanel(events,year,recap,admin));}
@@ -227,7 +227,7 @@ function apdNotice(value){
  const a=el('a',t('Renova através da ADAM ↗','Renew through ADAM ↗'),'hub-link');a.href='https://airsoftmondego.pt';a.target='_blank';a.rel='noopener noreferrer';info.append(a);n.append(info,button(t('Os meus dados','My details'),async()=>{tab='profile';await renderDashboard()}));return n;
 }
 function changeNotice(s,user){const d=s.data(),n=el('section',null,'hub-alert data-change');n.setAttribute('role','status');const info=el('div');info.append(el('strong',t('Os teus dados foram alterados','Your details were updated')),el('p',d.adminCallsign+' '+t('alterou os seguintes dados: ','changed the following details: ')+(d.fields||[]).map(x=>fieldNames[x]||x).join(', ')+(d.changedAt?' · '+formatDate(d.changedAt.toDate()):'')));n.append(info,button(t('Tomei conhecimento','Acknowledge'),async()=>{await updateDoc(doc(changesRef(user.uid),s.id),{seen:true});await renderDashboard()}));return n;}
-function profileForm(d,save){
+function profileForm(d,save,onValidationError=message=>msg(message,true)){
  const form=el('form');const real=field('realName','text',fieldNames.realName,d.realName||'',true,120);real.lastChild.minLength=2;real.lastChild.autocomplete='name';
  const birthday=field('birthday','date',fieldNames.birthday,d.birthday||'',false);birthday.lastChild.min='1900-01-01';birthday.lastChild.max=lisbonDay();birthday.lastChild.autocomplete='bday';
  const apd=field('apdName','text',fieldNames.apdName,d.apdName||'',false,120),number=field('apdNumber','text',fieldNames.apdNumber,d.apdNumber||'',false,60);
@@ -236,17 +236,31 @@ function profileForm(d,save){
  const nif=field('nif','text','NIF',d.nif||'',false,9);nif.lastChild.inputMode='numeric';nif.lastChild.pattern='[0-9]{9}';nif.lastChild.autocomplete='off';form.append(real,birthday,apd,number,expiry,nif);
  submit(form,t('Guardar dados','Save details'),async data=>{
   const record=Object.fromEntries(profileFields.map(k=>[k,String(data.get(k)||'').trim()]));
-  if(!validBirthday(record.birthday)||record.birthday>lisbonDay()||(record.apdExpiry&&!validDateKey(record.apdExpiry))){msg(t('Verifica as datas introduzidas.','Check the dates entered.'),true);return;}
-  if(record.realName.length<2||(record.nif&&!/^[0-9]{9}$/.test(record.nif))){msg(t('Indica um nome completo e, se preenchido, um NIF de 9 algarismos.','Enter a full name and, if supplied, a nine-digit NIF.'),true);return;}
+  if(!validBirthday(record.birthday)||record.birthday>lisbonDay()||(record.apdExpiry&&!validDateKey(record.apdExpiry))){onValidationError(t('Verifica as datas introduzidas.','Check the dates entered.'));return;}
+  if(record.realName.length<2||(record.nif&&!/^[0-9]{9}$/.test(record.nif))){onValidationError(t('Indica um nome completo e, se preenchido, um NIF de 9 algarismos.','Enter a full name and, if supplied, a nine-digit NIF.'));return;}
   await save(record);
  });return form;
 }
-async function memberProfile(user,d){
+function showProfileSaveStatus(status,state,message){
+ const icon=el('span',state==='success'?'✓':state==='error'?'!':'…','profile-save-icon');icon.setAttribute('aria-hidden','true');
+ status.dataset.state=state;status.hidden=false;status.replaceChildren(icon,el('strong',message));
+}
+async function memberProfile(user,d,saved=false){
  const p=panel(t('Os meus dados','My details'),t('Dados privados para gestão de inscrições em eventos. Apenas tu e os administradores podem consultar os dados completos. O dia e mês do teu aniversário ficam visíveis aos membros.','Private details for event administration. Only you and administrators can view the full details. Your birthday day and month are visible to members.'),true);
- p.append(profileForm(d,async record=>{
-  await runTransaction(db,async tx=>{tx.set(privateRef(user.uid),record,{merge:true});tx.set(birthdayRef(user.uid),{monthDay:record.birthday.slice(5)});});
-  birthdayCache=null;await renderDashboard();msg(t('Dados guardados.','Details saved.'));
- }));return p;
+ const status=el('div',null,'profile-save-status');status.hidden=true;status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
+ const success=()=>showProfileSaveStatus(status,'success',t('Dados guardados com sucesso.','Details saved successfully.'));
+ const failure=message=>showProfileSaveStatus(status,'error',message);
+ const form=profileForm(d,async record=>{
+  showProfileSaveStatus(status,'saving',t('A guardar dados…','Saving details…'));
+  try{await runTransaction(db,async tx=>{tx.set(privateRef(user.uid),record,{merge:true});tx.set(birthdayRef(user.uid),{monthDay:record.birthday.slice(5)});});}
+  catch(e){console.error(e.code||e.message);failure(errorMessage(e));return;}
+  success();
+  if(current!==user||profile?.status!=='approved')return;
+  birthdayCache=null;
+  try{await renderDashboard({savedProfileUid:user.uid});}catch(e){console.error(e.code||e.message);}
+  if(current===user&&tab==='profile'&&profile?.status==='approved')view.querySelector('.profile-save-status:not([hidden])')?.scrollIntoView?.({block:'nearest'});
+ },failure);
+ form.append(status);form.addEventListener('input',()=>{if(status.dataset.state!=='saving'){status.hidden=true;status.replaceChildren();}});p.append(form);if(saved)success();return p;
 }
 async function memberPrivateDetails(member,row){
  const existing=row.querySelector('.member-private');if(existing){existing.remove();return;}
