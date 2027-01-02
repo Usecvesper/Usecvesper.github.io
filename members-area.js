@@ -49,7 +49,7 @@ function verification(user){const p=panel(t('Confirma o teu email','Verify your 
 function requestAccess(user){const p=panel(t('Identifica-te','Identify yourself'),t('O teu pedido será analisado pela administração da equipa.','Your request will be reviewed by the team administrator.'));const form=el('form');form.append(field('callsign','text',t('Callsign','Callsign'),'',true,35));form.querySelector('input').minLength=2;submit(form,t('Enviar pedido','Send request'),async data=>{const callsign=String(data.get('callsign')).trim();if(callsign.length<2){msg(t('Indica um callsign válido.','Enter a valid callsign.'),true);return;}await setDoc(profileRef(user.uid),{callsign,status:'pending',role:'member'});});p.append(form);view.replaceChildren(p);}
 function waiting(pf){const rejected=pf.status==='rejected';const p=panel(rejected?t('Acesso indisponível','Access unavailable'):t('Pedido pendente','Request pending'),rejected?t('Contacta a administração da equipa.','Contact the team administrator.'):t('O teu pedido está registado. Aguarda a aprovação da administração.','Your request has been registered. Wait for administrator approval.'));p.append(button(t('Atualizar','Refresh'),()=>route(signedIn())));view.replaceChildren(p)}
 async function route(user){
- const ticket=++epoch;if(stopProfile){stopProfile();stopProfile=null;}if(current?.uid!==user?.uid){tab='upcoming';birthdayCache=null;}current=user;profile=null;$('#logout').hidden=!user;view.replaceChildren(empty(t('A carregar…','Loading…')));
+ const ticket=++epoch;if(stopProfile){stopProfile();stopProfile=null;}if(current?.uid!==user?.uid){tab=restorePortalTab(user);birthdayCache=null;}current=user;profile=null;$('#logout').hidden=!user;view.replaceChildren(empty(t('A carregar…','Loading…')));
  if(!user){renderAuth();return;}
  if(!user.emailVerified){verification(user);return;}
  stopProfile=onSnapshot(profileRef(user.uid),snap=>{
@@ -71,6 +71,21 @@ function expiryDays(v,today=lisbonDay()){return validDateKey(v)?Math.round((Date
 function expiryState(v){const n=expiryDays(v);return n===null?'':n<=0?'expired':n<=30?'soon':'valid';}
 const toLocalInput=date=>{const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);return d.toISOString().slice(0,16)};
 let dashboardRun=0,birthdayCache=null;
+function readPortalPreference(user,key){
+ if(!user?.uid)return null;
+ try{return sessionStorage.getItem('usec-vesper:portal:'+user.uid+':'+key);}catch{return null;}
+}
+function writePortalPreference(user,key,value){
+ if(!user?.uid)return;
+ try{sessionStorage.setItem('usec-vesper:portal:'+user.uid+':'+key,value);}catch{}
+}
+function restorePortalTab(user){
+ const value=readPortalPreference(user,'tab');
+ return ['upcoming','past','games','games-past','stats','birthdays','profile','admin','recap'].includes(value)?value:'upcoming';
+}
+function restoreStatsPreferences(user){
+ try{return JSON.parse(readPortalPreference(user,'stats')||'{}')||{};}catch{return {};}
+}
 // In-memory, per-account and per-roster cache: retain the visible birthday during tab changes.
 function birthdayState(user,roster,today,force=false){
  const key=JSON.stringify([user.uid,today,roster.map(m=>[m.id,m.callsign]).sort((a,b)=>a[0].localeCompare(b[0]))]);
@@ -101,14 +116,14 @@ function activityNavigation(key){
  return nav;
 }
 async function renderDashboard(){
- const run=++dashboardRun,user=current,pf=profile,admin=pf?.role==='admin';if(!user||pf?.status!=='approved')return;
+ const run=++dashboardRun,user=current,pf=profile,admin=pf?.role==='admin';if(!user||pf?.status!=='approved')return;if(tab==='admin'&&!admin)tab='upcoming';writePortalPreference(user,'tab',tab);
  const [eventSnap,rosterSnap,privateSnap,alertsSnap]=await Promise.all([getDocs(eventsRef()),getDocs(query(collection(db,'members'),where('status','==','approved'))),getDoc(privateRef(user.uid)),getDocs(query(changesRef(user.uid),where('seen','==',false)))]);
  const personal=privateSnap.exists()?privateSnap.data():{},today=lisbonDay(),december=today.slice(5,7)==='12',year=Number(today.slice(0,4));let recap=null;
  if(december){try{const s=await getDoc(recapRef());if(s.exists()&&s.data().year===year&&(admin||s.data().published))recap=s.data();}catch(e){if(e.code!=='permission-denied')throw e;}}
  const events=eventSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.start.toMillis()-b.start.toMillis());
  const roster=rosterSnap.docs.map(d=>({id:d.id,...d.data()})).sort(compareMembers);
  const official=events.filter(e=>!isGame(e)),games=events.filter(isGame),upcoming=official.filter(e=>e.start.toMillis()>=Date.now()&&e.status==='active'),upcomingGames=games.filter(e=>e.start.toMillis()>=Date.now()&&e.status==='active');
- if((tab==='recap'&&(!december||(!admin&&!recap?.published)))||(tab==='admin'&&!admin))tab='upcoming';
+ if((tab==='recap'&&(!december||(!admin&&!recap?.published)))||(tab==='admin'&&!admin)){tab='upcoming';writePortalPreference(user,'tab',tab);}
  const section=activitySection(tab),history=activityHistory(tab),now=Date.now();
  const chosen=!section?[]:history?(section==='games'?games:official).filter(e=>e.start.toMillis()<now||e.status==='cancelled').reverse():section==='games'?upcomingGames:upcoming;
  const attendance=await Promise.all(chosen.map(e=>getDocs(collection(db,'events',e.id,'attendance'))));
@@ -271,16 +286,16 @@ function actualTeamMetrics(m,game=false){const grid=el('div',null,'hub-stats');i
 function actualPersonalMetrics(m){const grid=el('div',null,'hub-stats');grid.append(statCard(m.ownPresent,t('Presente','Present')),statCard(m.ownAbsent,t('Ausente','Absent')),statCard(m.ownUnverified,t('Por confirmar','Unverified')));return grid;}
 async function statsPanel(events,user,year,roster=[],admin=false){
  const p=panel(t('Estatísticas','Statistics'),t('As respostas e as presenças reais registadas pela administração são contabilizadas separadamente. Os eventos cancelados não são contabilizados.','RSVPs and actual attendance recorded by administrators are counted separately. Cancelled events are excluded.'),true);
- const options=el('div',null,'hub-year hub-filters'),sel=el('select'),scope=el('select'),kind=el('select');
+ const options=el('div',null,'hub-year hub-filters'),sel=el('select'),scope=el('select'),kind=el('select'),saved=restoreStatsPreferences(user);
  sel.setAttribute('aria-label',t('Ano','Year'));scope.setAttribute('aria-label',t('Período','Period'));
  const years=[...new Set([year,...events.map(e=>Number(lisbonDay(e.start.toDate()).slice(0,4)))])].sort((a,b)=>b-a);
- for(const y of years){const o=el('option',String(y));o.value=String(y);sel.append(o);}sel.value=String(year);
- for(const [key,label] of [['all',t('Todos','All')],['past',t('Realizados','Past')],['upcoming',t('Próximos','Upcoming')]]){const o=el('option',label);o.value=key;scope.append(o);}scope.value='all';
- const yearLabel=el('label'),scopeLabel=el('label');yearLabel.append(el('span',t('Ano','Year')),sel);scopeLabel.append(el('span',t('Período','Period')),scope);const kindLabel=el('label');for(const [key,label] of [['event',t('Eventos','Events')],['game',gameLabel()]]){const o=el('option',label);o.value=key;kind.append(o);}kindLabel.append(el('span',t('Tipo','Type')),kind);options.append(yearLabel,kindLabel,scopeLabel);
+ for(const y of years){const o=el('option',String(y));o.value=String(y);sel.append(o);}sel.value=years.includes(Number(saved.year))?String(saved.year):String(year);
+ for(const [key,label] of [['all',t('Todos','All')],['past',t('Realizados','Past')],['upcoming',t('Próximos','Upcoming')]]){const o=el('option',label);o.value=key;scope.append(o);}scope.value=['all','past','upcoming'].includes(saved.scope)?saved.scope:'all';
+ const yearLabel=el('label'),scopeLabel=el('label');yearLabel.append(el('span',t('Ano','Year')),sel);scopeLabel.append(el('span',t('Período','Period')),scope);const kindLabel=el('label');for(const [key,label] of [['event',t('Eventos','Events')],['game',gameLabel()]]){const o=el('option',label);o.value=key;kind.append(o);}kind.value=saved.kind==='game'?'game':'event';kindLabel.append(el('span',t('Tipo','Type')),kind);options.append(yearLabel,kindLabel,scopeLabel);
  const controls=[sel,scope,kind];let memberSelect=null;
- if(admin&&profile?.role==='admin'){memberSelect=el('select');memberSelect.setAttribute('aria-label',t('Membro','Member'));for(const member of roster){const o=el('option',member.callsign+(member.id===user.uid?t(' (eu)',' (me)'):''));o.value=member.id;memberSelect.append(o);}memberSelect.value=user.uid;const label=el('label');label.append(el('span',t('Membro','Member')),memberSelect);options.append(label);controls.push(memberSelect);}
+ if(admin&&profile?.role==='admin'){memberSelect=el('select');memberSelect.setAttribute('aria-label',t('Membro','Member'));for(const member of roster){const o=el('option',member.callsign+(member.id===user.uid?t(' (eu)',' (me)'):''));o.value=member.id;memberSelect.append(o);}memberSelect.value=roster.some(m=>m.id===saved.member)?saved.member:user.uid;const label=el('label');label.append(el('span',t('Membro','Member')),memberSelect);options.append(label);controls.push(memberSelect);}
  const content=el('div');let revision=0;
- const update=async()=>{const seq=++revision,selectedYear=Number(sel.value),selectedScope=scope.value,selectedMember=admin&&profile?.role==='admin'&&memberSelect?roster.find(m=>m.id===memberSelect.value):null,selectedUid=selectedMember?.id||user.uid,own=selectedUid===user.uid;mLoading(true);try{
+ const update=async()=>{const seq=++revision,selectedYear=Number(sel.value),selectedScope=scope.value,selectedMember=admin&&profile?.role==='admin'&&memberSelect?roster.find(m=>m.id===memberSelect.value):null,selectedUid=selectedMember?.id||user.uid,own=selectedUid===user.uid;writePortalPreference(user,'stats',JSON.stringify({year:selectedYear,scope:selectedScope,kind:kind.value,member:memberSelect?selectedUid:undefined}));mLoading(true);try{
  const game=kind.value==='game',m=await annualMetrics(events.filter(e=>isGame(e)===game),selectedYear,selectedUid,selectedScope);if(seq!==revision)return;
  const personal=el('div',null,'hub-stats');personal.append(statCard(m.personal,own?t('Confirmei presença','I confirmed going'):t('Presença confirmada','Confirmed going')),...(game?[]:[statCard(m.personalRegistered,t('Já inscrito','Already registered'))]),statCard(m.maybe,t('Talvez','Maybe')),statCard(m.no,t('Não vou','Not going')),statCard(m.unanswered,t('Sem resposta','No response')));
  const chart=el('div',null,'hub-months');const max=Math.max(1,...m.monthly);m.monthly.forEach((n,i)=>{const a=el('div',null,'hub-month');const label=new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(selectedYear,i,1)));const bar=el('span',null,'hub-bar');bar.style.height=(n/max*65+3)+'px';a.append(el('strong',String(n)),bar,el('small',label));chart.append(a);});
