@@ -49,14 +49,14 @@ function verification(user){const p=panel(t('Confirma o teu email','Verify your 
 function requestAccess(user){const p=panel(t('Identifica-te','Identify yourself'),t('O teu pedido será analisado pela administração da equipa.','Your request will be reviewed by the team administrator.'));const form=el('form');form.append(field('callsign','text',t('Callsign','Callsign'),'',true,35));form.querySelector('input').minLength=2;submit(form,t('Enviar pedido','Send request'),async data=>{const callsign=String(data.get('callsign')).trim();if(callsign.length<2){msg(t('Indica um callsign válido.','Enter a valid callsign.'),true);return;}await setDoc(profileRef(user.uid),{callsign,status:'pending',role:'member'});});p.append(form);view.replaceChildren(p);}
 function waiting(pf){const rejected=pf.status==='rejected';const p=panel(rejected?t('Acesso indisponível','Access unavailable'):t('Pedido pendente','Request pending'),rejected?t('Contacta a administração da equipa.','Contact the team administrator.'):t('O teu pedido está registado. Aguarda a aprovação da administração.','Your request has been registered. Wait for administrator approval.'));p.append(button(t('Atualizar','Refresh'),()=>route(signedIn())));view.replaceChildren(p)}
 async function route(user){
- const ticket=++epoch;if(stopProfile){stopProfile();stopProfile=null;}if(current?.uid!==user?.uid)tab='upcoming';current=user;profile=null;$('#logout').hidden=!user;view.replaceChildren(empty(t('A carregar…','Loading…')));
+ const ticket=++epoch;if(stopProfile){stopProfile();stopProfile=null;}if(current?.uid!==user?.uid){tab='upcoming';birthdayCache=null;}current=user;profile=null;$('#logout').hidden=!user;view.replaceChildren(empty(t('A carregar…','Loading…')));
  if(!user){renderAuth();return;}
  if(!user.emailVerified){verification(user);return;}
  stopProfile=onSnapshot(profileRef(user.uid),snap=>{
   if(ticket!==epoch)return;
   profile=snap.exists()?snap.data():null;
-  if(!profile){requestAccess(user);return;}
-  if(profile.status!=='approved'){waiting(profile);return;}
+  if(!profile){birthdayCache=null;requestAccess(user);return;}
+  if(profile.status!=='approved'){birthdayCache=null;waiting(profile);return;}
   renderDashboard().catch(e=>{if(ticket===epoch)msg(errorMessage(e),true)});
  },e=>{if(ticket===epoch){view.replaceChildren(empty(t('Não foi possível verificar o acesso.','Could not verify access.')));msg(errorMessage(e),true)}});
 }
@@ -70,7 +70,22 @@ function lisbonDay(date=new Date()){const p=new Intl.DateTimeFormat('en-GB',{tim
 function expiryDays(v,today=lisbonDay()){return validDateKey(v)?Math.round((Date.parse(v+'T00:00:00Z')-Date.parse(today+'T00:00:00Z'))/86400000):null;}
 function expiryState(v){const n=expiryDays(v);return n===null?'':n<=0?'expired':n<=30?'soon':'valid';}
 const toLocalInput=date=>{const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);return d.toISOString().slice(0,16)};
-let dashboardRun=0;
+let dashboardRun=0,birthdayCache=null;
+// In-memory, per-account and per-roster cache: retain the visible birthday during tab changes.
+function birthdayState(user,roster,today,force=false){
+ const key=JSON.stringify([user.uid,today,roster.map(m=>[m.id,m.callsign]).sort((a,b)=>a[0].localeCompare(b[0]))]);
+ if(birthdayCache?.key!==key)birthdayCache={key,list:null,expires:0,pending:null};
+ const cache=birthdayCache;
+ if(!cache.pending&&(force||cache.list===null||Date.now()>=cache.expires)){
+  cache.pending=birthdayEntries(roster,today).then(list=>{cache.list=list;cache.expires=Date.now()+60000;return list;}).catch(err=>{if(cache.list!==null)return cache.list;throw err;}).finally(()=>{cache.pending=null;});
+ }
+ return {list:cache.list,promise:cache.pending||Promise.resolve(cache.list)};
+}
+function paintBirthdayCard(list,today,dateEl,captionEl){
+ const next=list?.[0];
+ dateEl.textContent=next?(next.day===today?t('Hoje','Today'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(next.day+'T00:00:00Z'))):'—';
+ captionEl.textContent=t('Aniversários','Birthdays')+(next?' · '+next.name:'');
+}
 function activitySection(key){
  if(key==='upcoming'||key==='past')return 'upcoming';
  if(key==='games'||key==='games-past')return 'games';
@@ -100,7 +115,7 @@ async function renderDashboard(){
  if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;
  const wrap=el('div');const welcome=el('div',null,'welcome');const greeting=el('div');const nameHeading=el('h2',pf.callsign,'member-greeting');const ownNumber=memberNumber(pf);if(ownNumber!==null)nameHeading.append(el('span',numberLabel(ownNumber),'member-number'));greeting.append(nameHeading,el('p',admin?t('Administrador','Administrator'):t('Membro','Member')));const account=el('div',null,'account-actions');for(const [key,label] of [['profile',t('Os meus dados','My details')],...(admin?[['admin',t('Administração','Administration')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key));account.append(b);}welcome.append(greeting,account);wrap.append(welcome);const renewal=apdNotice(personal.apdExpiry);if(renewal)wrap.append(renewal);for(const d of alertsSnap.docs.sort((a,b)=>(b.data().changedAt?.toMillis()||0)-(a.data().changedAt?.toMillis()||0))){wrap.append(changeNotice(d,user));}
  const stats=el('div',null,'portal-summary');for(const [number,label] of [[upcoming.length,t('Próximos eventos','Upcoming events')],[roster.length,t('Membros ativos','Active members')],[official.filter(e=>e.start.toMillis()<Date.now()&&e.status==='active').length,t('Eventos passados','Past events')],[upcomingGames.length,t('Próximos jogos','Upcoming games')],[games.filter(e=>e.start.toMillis()<Date.now()&&e.status==='active').length,t('Jogos passados','Past games')]]){const c=el('div',null,'summary-card');c.append(el('strong',String(number)),el('small',label));stats.append(c);}const birthdayCard=button(null,async()=>{tab='birthdays';await renderDashboard()},'summary-card birthday-summary'),birthdayDate=el('strong','—'),birthdayCaption=el('small',t('Aniversários','Birthdays'));birthdayCard.append(birthdayDate,birthdayCaption);birthdayCard.setAttribute('aria-pressed',String(tab==='birthdays'));stats.append(birthdayCard);wrap.append(stats);
- const birthdays=birthdayEntries(roster);birthdays.then(list=>{if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;const next=list[0];if(next){birthdayDate.textContent=next.day===today?t('Hoje','Today'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(next.day+'T00:00:00Z'));birthdayCaption.textContent=t('Aniversários','Birthdays')+' · '+next.name;}}).catch(()=>{});
+ const birthdayData=birthdayState(user,roster,today,tab==='birthdays');paintBirthdayCard(birthdayData.list,today,birthdayDate,birthdayCaption);const birthdays=birthdayData.promise;birthdays.then(list=>{if(run!==dashboardRun||current!==user||profile?.status!=='approved')return;paintBirthdayCard(list,today,birthdayDate,birthdayCaption);}).catch(()=>{});
  const tabs=el('div',null,'tabs main-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',t('Secções','Sections'));for(const [key,label] of [['upcoming',t('Eventos','Events')],['games',gameLabel()],['stats',t('Estatísticas','Statistics')],...(december&&(admin||recap?.published)?[['recap',t('Resumo anual','Annual recap')]]:[])]){const b=button(label,async()=>{tab=key;await renderDashboard()});b.setAttribute('aria-pressed',String(tab===key||section===key));tabs.append(b);}const navigation=el('div',null,'dashboard-navigation');navigation.append(tabs);if(section)navigation.append(activityNavigation(tab));wrap.append(navigation);
  if(tab==='admin'&&admin){wrap.append(await adminPanel(events));}
  else if(tab==='profile'){wrap.append(await memberProfile(user,personal));}
@@ -215,7 +230,7 @@ async function memberProfile(user,d){
  const p=panel(t('Os meus dados','My details'),t('Dados privados para gestão de inscrições em eventos. Apenas tu e os administradores podem consultar os dados completos. O dia e mês do teu aniversário ficam visíveis aos membros.','Private details for event administration. Only you and administrators can view the full details. Your birthday day and month are visible to members.'),true);
  p.append(profileForm(d,async record=>{
   await runTransaction(db,async tx=>{tx.set(privateRef(user.uid),record,{merge:true});tx.set(birthdayRef(user.uid),{monthDay:record.birthday.slice(5)});});
-  await renderDashboard();msg(t('Dados guardados.','Details saved.'));
+  birthdayCache=null;await renderDashboard();msg(t('Dados guardados.','Details saved.'));
  }));return p;
 }
 async function memberPrivateDetails(member,row){
@@ -236,7 +251,7 @@ async function memberPrivateDetails(member,row){
    if(fields.includes('birthday'))tx.set(birthdayRef(member.id),{monthDay:''});
    return true;
   });
-  if(!changed){msg(t('Não há alterações.','No changes.'));return;}await renderDashboard();msg(t('Dados atualizados. O membro receberá um aviso.','Details updated. The member will receive a notice.'));
+  if(!changed){msg(t('Não há alterações.','No changes.'));return;}birthdayCache=null;await renderDashboard();msg(t('Dados atualizados. O membro receberá um aviso.','Details updated. The member will receive a notice.'));
  }));});info.append(toggle);}
  if(row.isConnected&&profile?.status==='approved'&&profile?.role==='admin')row.append(info);
 }
@@ -275,7 +290,7 @@ async function statsPanel(events,user,year,roster=[],admin=false){
  for(const control of controls)control.addEventListener('change',()=>update().catch(e=>msg(errorMessage(e),true)));p.append(options,content);await update();return p;
 }
 function nextBirthday(md,today=lisbonDay()){if(!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(md))return null;let y=Number(today.slice(0,4));for(let i=0;i<5;i++,y++){const d=y+'-'+md;if(validDateKey(d)&&d>=today)return d;}return null;}
-async function birthdayEntries(roster){const shares=await Promise.all(roster.map(m=>getDoc(birthdayRef(m.id))));const today=lisbonDay();return roster.map((m,i)=>({name:m.callsign,day:nextBirthday(shares[i].exists()?shares[i].data().monthDay:'',today)})).filter(x=>x.day).sort((a,b)=>a.day.localeCompare(b.day)||a.name.localeCompare(b.name));}
+async function birthdayEntries(roster,today=lisbonDay()){const shares=await Promise.all(roster.map(m=>getDoc(birthdayRef(m.id))));return roster.map((m,i)=>({name:m.callsign,day:nextBirthday(shares[i].exists()?shares[i].data().monthDay:'',today)})).filter(x=>x.day).sort((a,b)=>a.day.localeCompare(b.day)||a.name.localeCompare(b.name));}
 async function birthdaysPanel(roster,list){const p=panel(t('Aniversários','Birthdays'),t('Aniversários dos membros com data de nascimento registada e partilhada.','Birthdays of members with a recorded and shared date of birth.'),true);list=list||await birthdayEntries(roster);const today=lisbonDay();if(!list.length)p.append(empty(t('Ainda não há aniversários partilhados.','No birthdays shared yet.')));for(const item of list){const row=el('div',null,'birthday-row');const days=expiryDays(item.day,today);row.append(el('strong',item.name),el('span',days===0?t('Hoje!','Today!'):new Intl.DateTimeFormat(en?'en-GB':'pt-PT',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.day+'T00:00:00Z'))+' · '+days+' '+t('dias','days'),days===0?'status':'muted'));p.append(row);}p.append(button(t('Atualizar os meus dados','Update my details'),async()=>{tab='profile';await renderDashboard()}));return p;}
 async function recapPanel(events,year,recap,admin){const p=panel(t('Resumo anual','Annual recap')+' '+year,t('Disponível em dezembro após revisão da administração.','Available in December after administrator review.'),true);
  if(admin){const [m,g]=await Promise.all([annualMetrics(events.filter(e=>!isGame(e)),year,current.uid),annualMetrics(events.filter(isGame),year,current.uid)]);p.append(el('h3',t('Pré-visualização para aprovação','Preview for approval')),teamMetrics(m),el('h3',t('Presenças reais','Actual attendance')),actualTeamMetrics(m),el('h3',gameLabel()),teamMetrics(g,'past',true),actualTeamMetrics(g,true),el('p',t('Revê as respostas e presenças reais dos eventos passados antes de publicar.','Review past event responses and actual attendance before publishing.'),'muted'),button(t(recap?.published?'Atualizar resumo publicado':'Aprovar e publicar resumo',recap?.published?'Update published recap':'Approve and publish recap'),async()=>{if(!confirm(t('Publicar estes valores para os membros?','Publish these totals for members?')))return;await setDoc(recapRef(),{year,events:m.events,going:m.going,registered:m.registered,distinctMembers:m.distinctMembers,actualPresent:m.actualPresent,actualAbsent:m.actualAbsent,actualDistinctMembers:m.actualDistinctMembers,reviewedEvents:m.reviewedEvents,games:{events:g.events,going:g.going,distinctMembers:g.distinctMembers,actualPresent:g.actualPresent,actualAbsent:g.actualAbsent,actualDistinctMembers:g.actualDistinctMembers,reviewedEvents:g.reviewedEvents},published:true,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard();msg(t('Resumo publicado.','Recap published.'));},'button'));if(recap?.published)p.append(button(t('Retirar publicação','Unpublish'),async()=>{await updateDoc(recapRef(),{published:false,reviewedBy:current.uid,reviewedAt:serverTimestamp()});await renderDashboard()}));}
