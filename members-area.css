@@ -97,3 +97,12 @@
 .portal .attendance-names li{font-size:14px;font-weight:600;overflow-wrap:anywhere;line-height:1.35}
 .portal .event-card .attendance-empty{font-size:12px;color:var(--muted);margin:0}
 @media(max-width:620px){.portal .attendance-groups{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:7px}.portal .attendance-group{padding:10px}.portal .attendance-group-heading{font-size:11px;gap:5px;flex-wrap:wrap}.portal .attendance-names li{font-size:13px}.portal .attendance-icon{flex-basis:16px;width:16px;height:16px}}
+
+/* Team numbers are visible in the greeting and member administration only. */
+.portal .member-greeting{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.portal .member-number{display:inline-flex;align-items:center;justify-content:center;flex:none;border:1px solid var(--accent);color:var(--accent);padding:4px 8px;font:700 14px/1.2 var(--display);letter-spacing:.5px;white-space:nowrap;vertical-align:middle}
+.portal .member-greeting .member-number{font-size:clamp(16px,2.1vw,24px);padding:5px 10px}
+.portal .member-name-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.portal .member-number-form{flex:1 0 100%;max-width:320px;grid-template-columns:1fr auto;align-items:end;gap:8px}
+.portal .member-number-form .button{min-height:44px}
+@media(max-width:420px){.portal .member-number-form{grid-template-columns:1fr}}

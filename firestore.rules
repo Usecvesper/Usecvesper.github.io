@@ -34,6 +34,11 @@ service cloud.firestore {
       allow update: if admin() && resource.data.role == 'member'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status in ['approved','pending','rejected'];
+      // Only approved administrators may change team numbers; this cannot modify roles or access status.
+      allow update: if admin() && resource.data.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberNumber'])
+        && (request.resource.data.memberNumber == null || (request.resource.data.memberNumber is int
+          && request.resource.data.memberNumber >= 1 && request.resource.data.memberNumber <= 99));
       allow delete: if false;
     }
     function targetApproved(uid) {
