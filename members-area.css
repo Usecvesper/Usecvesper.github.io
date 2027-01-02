@@ -123,3 +123,8 @@
 .portal .verified-row [data-actual=present]{color:#c7e83d;border-color:#596b32;background:#222a17}
 .portal .verified-row [data-actual=absent]{color:#f58d8d;border-color:#784444;background:#30201f}
 @media(max-width:420px){.portal .verified-row{grid-template-columns:minmax(0,1fr) minmax(0,125px);gap:7px}.portal .verified-row select,.portal .verified-state{font-size:12px;padding:8px}}
+
+.portal .game-list-heading{margin:18px 0 0}
+.portal .game-form{margin-top:12px}
+.portal .portal-summary{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+@media(max-width:620px){.portal .portal-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}

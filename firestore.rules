@@ -21,6 +21,25 @@ service cloud.firestore {
         && (!('signupUrl' in d) || (d.signupUrl is string && d.signupUrl.size() <= 2048
           && (d.signupUrl == '' || d.signupUrl.matches('https?://.+'))));
     }
+    function validGame() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['title','start','deadline','kind','status'])
+        && d.keys().hasAll(['title','start','deadline','kind','status'])
+        && d.kind == 'game' && d.title is string && d.title.size() > 0 && d.title.size() <= 100
+        && d.start is timestamp && d.deadline == d.start
+        && d.status in ['active','cancelled'];
+    }
+    function validGameRecap(g) {
+      return g is map && g.keys().hasOnly(['events','going','distinctMembers','actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
+        && g.keys().hasAll(['events','going','distinctMembers','actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
+        && g.events is int && g.events >= 0
+        && g.going is int && g.going >= 0
+        && g.distinctMembers is int && g.distinctMembers >= 0 && g.distinctMembers <= g.going
+        && g.actualPresent is int && g.actualPresent >= 0
+        && g.actualAbsent is int && g.actualAbsent >= 0
+        && g.actualDistinctMembers is int && g.actualDistinctMembers >= 0 && g.actualDistinctMembers <= g.actualPresent
+        && g.reviewedEvents is int && g.reviewedEvents >= 0 && g.reviewedEvents <= g.events;
+    }
     match /members/{uid} {
       allow get: if self(uid) || admin() || (approved() && resource.data.status == 'approved');
       allow list: if admin() || (approved() && resource.data.status == 'approved');
@@ -123,7 +142,7 @@ service cloud.firestore {
         && (admin() || (resource.data.published == true && resource.data.year == request.time.year()));
       allow list: if false;
       allow create, update: if recapId == 'current' && admin() && request.time.month() == 12
-        && request.resource.data.keys().hasOnly(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt','actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents'])
+        && request.resource.data.keys().hasOnly(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt','actualPresent','actualAbsent','actualDistinctMembers','reviewedEvents','games'])
         && request.resource.data.keys().hasAll(['year','events','going','registered','distinctMembers','published','reviewedBy','reviewedAt'])
         && request.resource.data.year == request.time.year()
         && request.resource.data.events is int && request.resource.data.events >= 0
@@ -138,13 +157,17 @@ service cloud.firestore {
             && request.resource.data.actualDistinctMembers <= request.resource.data.actualPresent
             && request.resource.data.reviewedEvents is int && request.resource.data.reviewedEvents >= 0
             && request.resource.data.reviewedEvents <= request.resource.data.events))
+        && (!('games' in request.resource.data) || validGameRecap(request.resource.data.games))
         && request.resource.data.published is bool
         && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time;
       allow delete: if false;
     }
     match /events/{eventId} {
       allow read: if approved();
-      allow create, update: if admin() && validEvent();
+      allow create: if (admin() && validEvent())
+        || (approved() && validGame() && request.resource.data.status == 'active');
+      allow update: if admin() && ((resource.data.get('kind','event') == 'event' && validEvent())
+        || (resource.data.get('kind','event') == 'game' && validGame()));
       // Cancel first to lock member responses, then delete the event and response documents together.
       allow delete: if admin() && resource.data.status == 'cancelled';
       match /verifiedAttendance/{uid} {
