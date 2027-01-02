@@ -156,3 +156,16 @@
 .portal .activity-tabs .secondary{min-height:40px;padding:8px 12px;color:var(--muted);background:transparent}
 .portal .activity-tabs .secondary[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
 @media(max-width:620px){.portal .welcome{align-items:flex-start}.portal .account-actions{justify-content:flex-start;max-width:100%;flex:1 1 100%}.portal .account-actions .secondary{flex:1 1 auto;padding:10px 8px}.portal .main-tabs{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:10px}.portal .main-tabs button:last-child:nth-child(4){grid-column:1/-1}.portal .activity-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.portal .activity-tabs .secondary{min-height:44px;padding:7px 5px;font-size:12px}}
+
+/* Desktop: one balanced navigation bar, with primary sections and secondary filters. */
+@media(min-width:880px){
+ .portal .dashboard-navigation{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin:20px 0 24px;padding:8px;background:var(--panel);border:1px solid var(--line);min-width:0}
+ .portal .dashboard-navigation .main-tabs{display:flex;align-items:center;gap:3px;margin:0;flex:0 1 auto;min-width:0}
+ .portal .dashboard-navigation .main-tabs .secondary{min-height:44px;padding:10px 15px;border-color:transparent;font-size:13px;font-weight:700}
+ .portal .dashboard-navigation .main-tabs .secondary[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#141414}
+ .portal .dashboard-navigation .main-tabs .secondary[aria-pressed=false]:hover{border-color:var(--line);background:#222}
+ .portal .dashboard-navigation .activity-tabs{display:flex;align-items:stretch;gap:2px;flex-wrap:nowrap;margin:0 0 0 auto;padding:3px;border:1px solid var(--line);background:#111;min-width:0}
+ .portal .dashboard-navigation .activity-tabs .secondary{min-height:38px;padding:8px 12px;border-color:transparent;font-size:12px}
+ .portal .dashboard-navigation .activity-tabs .secondary[aria-pressed=true]{border-color:#515b27;background:#292d1b;color:var(--accent)}
+ .portal .dashboard-navigation .activity-tabs .secondary[aria-pressed=false]:hover{color:var(--text);background:#222}
+}
