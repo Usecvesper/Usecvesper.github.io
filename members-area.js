@@ -94,7 +94,26 @@ function eventCard(event,roster,snap,user,admin){
  const people=new Map(snap.docs.map(d=>[d.id,d.data().status]));const count=key=>roster.filter(m=>people.get(m.id)===key).length,registered=count('going-registered'),going=count('going')+registered;info.append(el('p',going+' '+responses.going+((signup||registered)?' ('+registered+' '+t('já inscritos','already registered')+')':'')+' · '+count('maybe')+' '+responses.maybe+' · '+count('not-going')+' '+responses['not-going']+' · '+roster.filter(m=>!Object.hasOwn(responses,people.get(m.id))).length+' '+t('Sem resposta','No response'),'status'));
  const open=event.status==='active'&&event.deadline.toMillis()>=Date.now()&&event.start.toMillis()>=Date.now();info.append(el('p',(event.deadline.toMillis()===event.start.toMillis()?t('Inscrições até ao início do evento','RSVPs open until the event starts'):t('Prazo: ','Deadline: ')+formatDate(event.deadline.toDate()))+(open?'':t(' · Encerrado',' · Closed')),'meta'));
  const controls=el('div',null,'response-row');for(const [key,label] of Object.entries(responses)){if(key==='going-registered'&&!signup&&people.get(user.uid)!==key)continue;const b=button(label,async()=>{await setDoc(doc(db,'events',event.id,'attendance',user.uid),{status:key});await renderDashboard();msg(t('Presença atualizada.','Attendance updated.'));},'response'+(key==='going-registered'?' response-registered':''));b.disabled=!open||(key==='going-registered'&&!signup);b.setAttribute('aria-pressed',String(people.get(user.uid)===key));controls.append(b);}info.append(controls);
- const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')));const names=el('div',null,'attendance');roster.forEach(m=>{const row=el('div');row.append(el('strong',m.callsign),el('div',responses[people.get(m.id)]||t('Sem resposta','No response'),'muted'));names.append(row)});details.append(names);info.append(details);card.append(info);return card;
+ const details=el('details');details.append(el('summary',t('Ver presenças','View attendance')),attendanceOverview(roster,people,Boolean(signup)||registered>0));info.append(details);card.append(info);return card;
+}
+function attendanceOverview(roster,people,externalRegistration){
+ const definitions=[
+  ...(externalRegistration?[['going-registered',t('Já inscrito','Already registered'),'registered','✓']]:[]),
+  ['going',t('Vou','Going'),'going','✓'],
+  ['maybe',t('Talvez','Maybe'),'maybe','?'],
+  ['not-going',t('Não vou','Not going'),'no','×'],
+  ['unanswered',t('Sem resposta','No response'),'unanswered','–']
+ ];
+ const groups=definitions.map(([key,label,style,symbol])=>({key,label,style,symbol,members:[]}));
+ for(const m of roster){const status=people.get(m.id),group=groups.find(g=>g.key===status)||groups.find(g=>g.key==='unanswered');group.members.push(m);}
+ const total=roster.length,unanswered=groups.find(g=>g.key==='unanswered').members.length,answered=total-unanswered,percent=total?Math.round(answered/total*100):0;
+ const root=el('div',null,'attendance-overview'),progress=el('div',null,'attendance-progress');
+ progress.setAttribute('role','img');progress.setAttribute('aria-label',groups.map(g=>g.label+': '+g.members.length).join(', '));
+ for(const g of groups){if(!g.members.length)continue;const segment=el('span',null,'attendance-segment attendance-'+g.style);segment.style.flexGrow=String(g.members.length);segment.title=g.label+': '+g.members.length;progress.append(segment);}
+ const caption=el('div',null,'attendance-progress-caption');caption.append(el('span',answered+' '+t('de','of')+' '+total+' '+t('membros responderam','members responded')),el('strong',percent+'%'));root.append(progress,caption);
+ const cards=el('div',null,'attendance-groups');
+ for(const g of groups){const group=el('section',null,'attendance-group attendance-'+g.style),heading=el('h4',null,'attendance-group-heading'),icon=el('span',g.symbol,'attendance-icon');icon.setAttribute('aria-hidden','true');heading.append(icon,el('span',g.label),el('strong',String(g.members.length),'attendance-count'));group.append(heading);if(g.members.length){const names=el('ul',null,'attendance-names');for(const m of g.members)names.append(el('li',m.callsign));group.append(names);}else group.append(el('p',t('Nenhum membro','No members'),'attendance-empty'));cards.append(group);}
+ root.append(cards);return root;
 }
 function safeExternalURL(value){if(typeof value!=='string'||!value.trim())return '';try{const u=new URL(value);return ['http:','https:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password&&u.href.length<=2048?u.href:'';}catch{return '';}}
 

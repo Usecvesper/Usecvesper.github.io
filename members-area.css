@@ -75,3 +75,25 @@
 @media(max-width:620px){.portal .hub-alert{padding:12px}.portal .hub-alert>div{flex-basis:100%}.portal .hub-alert button{min-height:40px}.portal .hub-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.portal .hub-stats .summary-card{padding:10px}.portal .hub-stats .summary-card strong{font-size:32px}.portal .hub-months{grid-template-columns:repeat(6,minmax(0,1fr));row-gap:16px}.portal .birthday-row{font-size:14px}}
 
 .portal .hub-filters{flex-wrap:wrap;gap:12px 20px;align-items:end}.portal .hub-filters label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.portal .hub-filters select{max-width:100%}.portal .hub-filters label:not(:first-child) select{min-width:175px}@media(max-width:620px){.portal .hub-filters label:not(:first-child){flex:1 1 200px}.portal .hub-filters label:not(:first-child) select{flex:1;min-width:0}}
+
+/* Event responses: colour-coded groups and response progress */
+.portal .attendance-overview{margin:12px 0 2px;min-width:0}
+.portal .attendance-progress{display:flex;gap:3px;height:7px;background:#323232;overflow:hidden}
+.portal .attendance-segment{min-width:0;flex-basis:0;background:var(--attendance-color)}
+.portal .attendance-progress-caption{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:7px 0 16px}
+.portal .attendance-progress-caption strong{color:var(--text);font-variant-numeric:tabular-nums}
+.portal .attendance-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:10px}
+.portal .attendance-going{--attendance-color:#c7e83d;--attendance-bg:#222a17;--attendance-border:#596b32}
+.portal .attendance-registered{--attendance-color:#83c8ff;--attendance-bg:#192733;--attendance-border:#3b617a}
+.portal .attendance-maybe{--attendance-color:#efc461;--attendance-bg:#2c2719;--attendance-border:#796335}
+.portal .attendance-no{--attendance-color:#f58d8d;--attendance-bg:#30201f;--attendance-border:#784444}
+.portal .attendance-unanswered{--attendance-color:#b8b8b8;--attendance-bg:#222;--attendance-border:#4c4c4c}
+.portal .attendance-group{min-width:0;background:var(--attendance-bg);border:1px solid var(--attendance-border);padding:12px 14px}
+.portal .attendance-group-heading{display:flex;align-items:center;gap:7px;margin:0 0 10px;color:var(--attendance-color);font-family:inherit;font-size:12px;font-weight:700;line-height:1.3;text-transform:uppercase;letter-spacing:.3px}
+.portal .attendance-group-heading>span:nth-child(2){min-width:0;overflow-wrap:normal}
+.portal .attendance-icon{display:inline-flex;flex:0 0 18px;width:18px;height:18px;border:1px solid currentColor;border-radius:50%;align-items:center;justify-content:center;line-height:1;font-size:13px}
+.portal .attendance-count{font:700 18px/1 var(--display);margin-left:auto}
+.portal .attendance-names{display:grid;gap:6px;list-style:none;padding:0;margin:0;color:var(--text)}
+.portal .attendance-names li{font-size:14px;font-weight:600;overflow-wrap:anywhere;line-height:1.35}
+.portal .event-card .attendance-empty{font-size:12px;color:var(--muted);margin:0}
+@media(max-width:620px){.portal .attendance-groups{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:7px}.portal .attendance-group{padding:10px}.portal .attendance-group-heading{font-size:11px;gap:5px;flex-wrap:wrap}.portal .attendance-names li{font-size:13px}.portal .attendance-icon{flex-basis:16px;width:16px;height:16px}}
