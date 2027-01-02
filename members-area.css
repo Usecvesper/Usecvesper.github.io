@@ -106,3 +106,8 @@
 .portal .member-number-form{flex:1 0 100%;max-width:320px;grid-template-columns:1fr auto;align-items:end;gap:8px}
 .portal .member-number-form .button{min-height:44px}
 @media(max-width:420px){.portal .member-number-form{grid-template-columns:1fr}}
+
+.portal .delete-event-button{border-color:#864848;color:#ffa2a2}
+.portal .delete-event-button:hover{border-color:#ff8989;color:#ffb0b0;background:#351f1f}
+.portal .delete-event-confirm{flex-basis:100%;padding:14px;border:1px solid #864848;background:#2c1b1b;color:#ffc1c1}
+.portal .delete-event-confirm p{font-size:13px;margin:6px 0 12px}

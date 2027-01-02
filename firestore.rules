@@ -137,7 +137,8 @@ service cloud.firestore {
     match /events/{eventId} {
       allow read: if approved();
       allow create, update: if admin() && validEvent();
-      allow delete: if false;
+      // Cancel first to lock member responses, then delete the event and response documents together.
+      allow delete: if admin() && resource.data.status == 'cancelled';
       match /attendance/{uid} {
         allow read: if approved();
         allow create, update: if approved() && self(uid)
@@ -149,7 +150,7 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/events/$(eventId)).data.signupUrl.matches('https?://.+')))
           && get(/databases/$(database)/documents/events/$(eventId)).data.status == 'active'
           && get(/databases/$(database)/documents/events/$(eventId)).data.deadline >= request.time;
-        allow delete: if false;
+        allow delete: if admin() && !existsAfter(/databases/$(database)/documents/events/$(eventId));
       }
     }
   }

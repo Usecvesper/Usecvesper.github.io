@@ -1,7 +1,7 @@
 import {firebaseConfig} from './firebase-config.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendEmailVerification,sendPasswordResetEmail,signOut,reload,getIdToken} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getFirestore,doc,collection,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,Timestamp,onSnapshot,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {getFirestore,doc,collection,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,Timestamp,onSnapshot,runTransaction,serverTimestamp,writeBatch} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const en=new URLSearchParams(location.search).get('lang')==='en';
 const t=(pt,english)=>en?english:pt, $=s=>document.querySelector(s), view=$('#view'), notice=$('#notice');
 document.documentElement.lang=en?'en':'pt-PT';
@@ -228,9 +228,28 @@ function toggleMemberNumber(member,row,all){
   await updateDoc(profileRef(member.id),{memberNumber:number});await renderDashboard();msg(t('Número atualizado.','Member number updated.'));
  });row.append(form);
 }
+function permanentDeleteControl(event,row){
+ const b=button(t('Eliminar definitivamente','Delete permanently'),async()=>{
+  if(profile?.role!=='admin'||profile?.status!=='approved')return;
+  const old=row.querySelector('.delete-event-confirm');if(old){old.remove();return;}
+  const warning=el('div',null,'delete-event-confirm');warning.setAttribute('role','alert');warning.append(el('strong',t('Eliminar este evento definitivamente?','Permanently delete this event?')),el('p',t('O evento e todas as respostas serão eliminados. Esta ação é irreversível.','The event and all responses will be deleted. This cannot be undone.')));
+  const actions=el('div',null,'toolbar'),cancel=button(t('Voltar','Go back'),()=>warning.remove()),confirm=button(t('Confirmar eliminação','Confirm deletion'),async()=>{
+   if(profile?.role!=='admin'||profile?.status!=='approved')return;
+   const ref=doc(db,'events',event.id);
+   try{
+    // Cancel first to prevent new member responses while collecting the documents to delete.
+    await updateDoc(ref,{status:'cancelled'});
+    const snap=await getDocs(collection(db,'events',event.id,'attendance'));
+    if(snap.size>499){msg(t('O evento ficou cancelado, mas tem demasiadas respostas para uma eliminação segura.','The event was cancelled but has too many responses to safely delete in one batch.'),true);return;}
+    const batch=writeBatch(db);for(const d of snap.docs)batch.delete(d.ref);batch.delete(ref);await batch.commit();
+    await renderDashboard();msg(t('Evento e respostas eliminados definitivamente.','Event and responses permanently deleted.'));
+   }catch(e){try{await renderDashboard();}catch{}msg(t('Não foi possível concluir a eliminação. Se o evento ficou cancelado, podes tentar novamente.','Deletion could not be completed. If the event was cancelled, you can retry.'),true);}
+  },'secondary delete-event-button');actions.append(cancel,confirm);warning.append(actions);row.append(warning);
+ },'secondary delete-event-button');return b;
+}
 async function adminPanel(events){
  const section=el('section',null,'admin-area'),p=panel(t('Gerir eventos','Manage events'),null,true);p.append(eventForm());const list=el('div');
- for(const e of events){const row=el('div',null,'member-row');const name=el('div');name.append(el('strong',e.title),el('div',formatDate(e.start.toDate())+' · '+(e.status==='cancelled'?t('Cancelado','Cancelled'):t('Ativo','Active')),'muted'));const controls=el('div',null,'portal-actions');controls.append(button(t('Editar','Edit'),()=>{const old=row.querySelector('form');if(old)old.remove();else row.append(eventForm(e));}),button(e.status==='cancelled'?t('Reativar','Reactivate'):t('Cancelar evento','Cancel event'),async()=>{if(!confirm(t('Alterar estado deste evento?','Change this event status?')))return;await updateDoc(doc(db,'events',e.id),{status:e.status==='cancelled'?'active':'cancelled'});await renderDashboard()}));row.append(name,controls);list.append(row);}p.append(list);section.append(p);
+ for(const e of events){const row=el('div',null,'member-row');const name=el('div');name.append(el('strong',e.title),el('div',formatDate(e.start.toDate())+' · '+(e.status==='cancelled'?t('Cancelado','Cancelled'):t('Ativo','Active')),'muted'));const controls=el('div',null,'portal-actions');controls.append(button(t('Editar','Edit'),()=>{const old=row.querySelector('form');if(old)old.remove();else row.append(eventForm(e));}),button(e.status==='cancelled'?t('Reativar','Reactivate'):t('Cancelar evento','Cancel event'),async()=>{if(!confirm(t('Alterar estado deste evento?','Change this event status?')))return;await updateDoc(doc(db,'events',e.id),{status:e.status==='cancelled'?'active':'cancelled'});await renderDashboard()}));controls.append(permanentDeleteControl(e,row));row.append(name,controls);list.append(row);}p.append(list);section.append(p);
  const m=panel(t('Gerir membros','Manage members'),t('Confirma a identidade da pessoa pelo canal habitual antes de aprovar.','Verify the identity of the applicant via your usual team channel before approving.'),true);const snap=await getDocs(collection(db,'members'));const all=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.callsign.localeCompare(b.callsign));
  for(const member of all){const row=el('div',null,'member-row'),name=el('div');const states={pending:t('Pendente','Pending'),approved:t('Aprovado','Approved'),rejected:t('Sem acesso','Access revoked')};const memberName=el('div',null,'member-name-line');memberName.append(el('strong',member.callsign));const number=memberNumber(member);if(number!==null)memberName.append(el('span',numberLabel(number),'member-number'));name.append(memberName,el('div',states[member.status]+' · '+(member.role==='admin'?'Admin':t('Membro','Member')),'muted'),el('div',member.id,'muted'));row.append(name);
  const actions=el('div',null,'toolbar');if(member.status==='approved')actions.append(button(t('Editar número','Edit number'),()=>toggleMemberNumber(member,row,all)),button(t('Ver dados','View details'),()=>memberPrivateDetails(member,row)));if(member.role==='member'){for(const [status,label] of [['approved',t('Aprovar','Approve')],['rejected',t('Revogar acesso','Revoke access')]])if(member.status!==status)actions.append(button(label,async()=>{if(!confirm(t('Confirmar alteração de acesso para ','Confirm access change for ')+member.callsign+'?'))return;await updateDoc(profileRef(member.id),{status});await renderDashboard()}));}if(actions.childElementCount)row.append(actions);m.append(row);}
