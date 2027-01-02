@@ -169,3 +169,16 @@
  .portal .dashboard-navigation .activity-tabs .secondary[aria-pressed=true]{border-color:#515b27;background:#292d1b;color:var(--accent)}
  .portal .dashboard-navigation .activity-tabs .secondary[aria-pressed=false]:hover{color:var(--text);background:#222}
 }
+
+/* Regular-game creation is collapsed by default, with a single compact trigger. */
+.portal .game-add-disclosure{margin:0 0 16px}
+.portal .game-add-toggle{display:flex;align-items:center;justify-content:center;gap:8px;list-style:none;width:fit-content;max-width:100%;margin-left:auto;min-height:44px;padding:10px 15px;border:1px solid var(--accent);background:#191919;color:var(--accent);font-size:13px;font-weight:700;cursor:pointer}
+.portal .game-add-toggle::-webkit-details-marker{display:none}
+.portal .game-add-toggle::before{content:'+';font-size:20px;line-height:1}
+.portal .game-add-disclosure[open] .game-add-toggle::before{content:'−'}
+.portal .game-add-toggle:hover,.portal .game-add-disclosure[open] .game-add-toggle{color:#141414;background:var(--accent)}
+.portal .game-add-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.portal .game-add-content{margin:10px 0 0;padding:16px}
+.portal .game-add-content .game-form{margin:0}
+.portal .game-add-disclosure:not([open]) .game-add-content{display:none}
+@media(max-width:620px){.portal .game-add-toggle{width:100%;margin:0}.portal .game-add-content{padding:12px}}

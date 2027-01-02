@@ -123,7 +123,7 @@ async function renderDashboard(){
  else if(tab==='birthdays'){wrap.append(await birthdaysPanel(roster,await birthdays));}
  else if(tab==='recap'&&december&&(admin||recap?.published)){wrap.append(await recapPanel(events,year,recap,admin));}
  else if(section){
-  if(section==='games'&&!history){const add=panel(t('Adicionar jogo','Add game'),null,true);add.append(gameForm());wrap.append(add);}
+  if(section==='games'&&!history){const add=el('details',null,'game-add-disclosure'),toggle=el('summary',t('Adicionar jogo','Add game'),'game-add-toggle'),content=el('div',null,'portal-panel wide game-add-content');content.append(gameForm());add.append(toggle,content);wrap.append(add);}
   const list=el('div',null,'event-list');if(!chosen.length)list.append(empty(section==='games'?t('Não há jogos nesta lista.','No games in this list.'):t('Não há eventos nesta lista.','No events in this list.')));
   chosen.forEach((event,i)=>list.append(eventCard(event,roster,attendance[i],user,admin)));wrap.append(list);
  }
